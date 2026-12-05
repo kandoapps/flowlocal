@@ -1,10 +1,12 @@
 import AppKit
 import SwiftUI
 
-// Тема FlowLocal (2026-10): почти белый фон и нейтральный графит, контрастный
-// текст, яркий зелёный акцент, шрифт Onest. Имена токенов прежние (NL), поэтому
-// экраны и компоненты меняются вместе. В коде экранов - только эти имена,
-// никаких «сырых» цветов и размеров шрифта.
+// Тема FlowLocal (2026-12) - дизайн-система «Шёлк» (Материалы/Silk.zip):
+// белое, чёрное и кобальт #0033e6. Только сплошные цвета - ни прозрачности,
+// ни теней, ни серых плашек; заголовки и числа - Unbounded, текст - Onest.
+// Одна живая вещь на окно - кадр кобальтового шёлка на карточке недели. Имена
+// токенов прежние (NL), поэтому экраны и компоненты меняются вместе. В коде
+// экранов - только эти имена, никаких «сырых» цветов и размеров шрифта.
 
 // MARK: - цвет
 
@@ -14,63 +16,68 @@ private func dynamic(_ light: NSColor, _ dark: NSColor) -> Color {
     })
 }
 
-private func hex(_ value: UInt32, _ alpha: CGFloat = 1) -> NSColor {
+private func hex(_ value: UInt32) -> NSColor {
     NSColor(srgbRed: CGFloat((value >> 16) & 0xFF) / 255,
             green: CGFloat((value >> 8) & 0xFF) / 255,
             blue: CGFloat(value & 0xFF) / 255,
-            alpha: alpha)
+            alpha: 1)
 }
 
-private func black(_ a: CGFloat) -> NSColor { NSColor(srgbRed: 0, green: 0, blue: 0, alpha: a) }
-private func white(_ a: CGFloat) -> NSColor { NSColor(srgbRed: 1, green: 1, blue: 1, alpha: a) }
-
-private func ink(_ a: CGFloat) -> NSColor { NSColor(srgbRed: 0, green: 0, blue: 0, alpha: a) }
-private func glow(_ a: CGFloat) -> NSColor { NSColor(srgbRed: 1, green: 1, blue: 1, alpha: a) }
-
-/// Семантические цвета. Светлая тема - почти белая, без желтизны; тёмная -
-/// нейтральный графит. Акцент - яркий зелёный.
+/// Токены «Шёлка»: bg, surface, surface-2, ink, ink-soft, line-soft, cobalt,
+/// cobalt-ink. Светлая тема - белая, тёмная - чистый чёрный. Кобальт - один
+/// акцент на экран.
 enum NL {
-    // Фоны: canvas - страница, surface - карточки, sidebar - левая колонка
-    static let canvas = dynamic(hex(0xF6F6F4), hex(0x111113))
-    static let surface = dynamic(hex(0xFFFFFF), hex(0x1C1C1F))
-    static let sidebar = dynamic(hex(0xEEEEEC), hex(0x0C0C0E))
-    static let subtle = dynamic(hex(0xEEEEEC), hex(0x26262A))
-    static let hover = dynamic(ink(0.05), glow(0.06))
-    static let active = dynamic(ink(0.09), glow(0.10))
-    static let rowHover = dynamic(hex(0xFAFAF9), hex(0x222225))
-    static let selected = dynamic(hex(0xE3F6EA), hex(0x12281C))
-    static let disabled = dynamic(hex(0xEEEEEC), hex(0x26262A))
-    static let popover = dynamic(hex(0xFFFFFF), hex(0x26262A))
-    static let chartBar = dynamic(hex(0xE2E3E0), hex(0x2D2D31))
-    static let chartBarHover = dynamic(hex(0xCBCDC9), hex(0x424247))
+    // Фоны: canvas - страница, surface - карточки, sidebar - левая колонка.
+    // Светлая - токены «Шёлка»; тёмная - чистый чёрный и нейтральный графит,
+    // без синевы (вариант C, выбран Ромой 05.12).
+    static let canvas = dynamic(hex(0xFFFFFF), hex(0x000000))
+    static let surface = dynamic(hex(0xF3F5FC), hex(0x151517))
+    static let sidebar = dynamic(hex(0xF3F5FC), hex(0x0F0F11))
+    /// surface-2: наведение, выбранный пункт, трек переключателя.
+    static let subtle = dynamic(hex(0xE6EBFA), hex(0x222226))
+    static let hover = subtle
+    static let active = dynamic(hex(0xD7DEF2), hex(0x2C2C31))
+    static let rowHover = subtle
+    static let selected = subtle
+    static let disabled = subtle
+    static let popover = dynamic(hex(0xFFFFFF), hex(0x151517))
+    static let chartBar = dynamic(hex(0xD7DEF2), hex(0x2A2A2F))
+    static let chartBarHover = dynamic(hex(0x0033E6), hex(0x6F8FFF))
 
-    static let accent = dynamic(hex(0x0FA84F), hex(0x3DEB8C))
-    static let accentHover = dynamic(hex(0x12B957), hex(0x5FF0A1))
-    static let accentActive = dynamic(hex(0x0C9045), hex(0x2FD27A))
-    static let accentSubtle = dynamic(hex(0xE3F6EA), hex(0x12281C))
+    /// Ступени календаря активности: сплошной кобальт от светлого к полному.
+    static let heat1 = dynamic(hex(0xC2CEF8), hex(0x0D1A4A))
+    static let heat2 = dynamic(hex(0x8AA2F3), hex(0x0A2690))
+    static let heat3 = dynamic(hex(0x4A6CEC), hex(0x0033E6))
 
-    static let success = accent
-    static let successSubtle = accentSubtle
-    static let warning = dynamic(hex(0xD18A16), hex(0xEBB55A))
-    static let warningSubtle = dynamic(hex(0xFBF1DF), hex(0x2A2216))
-    static let danger = dynamic(hex(0xC2410C), hex(0xF59A6B))
-    static let dangerSubtle = dynamic(hex(0xFCEBE3), hex(0x2C1C15))
-    static let dangerHover = dynamic(hex(0xAD3A0B), hex(0xF8AE87))
-    static let dangerActive = dynamic(hex(0x96320A), hex(0xE88A5C))
-    static let infoSubtle = accentSubtle
+    static let accent = dynamic(hex(0x0033E6), hex(0x0033E6))
+    static let accentHover = accent
+    static let accentActive = dynamic(hex(0x0029B8), hex(0x0029B8))
+    static let accentSubtle = subtle
+
+    // Состояния - только состояния, не декор. Жёлтого в «Шёлке» нет:
+    // предупреждение говорит красным, подложки - surface-2.
+    static let success = dynamic(hex(0x00995C), hex(0x2FD08A))
+    static let successSubtle = subtle
+    static let warning = dynamic(hex(0xE5213B), hex(0xFF5468))
+    static let warningSubtle = subtle
+    static let danger = warning
+    static let dangerSubtle = subtle
+    static let dangerHover = danger
+    static let dangerActive = dynamic(hex(0xC41A30), hex(0xE04458))
+    static let infoSubtle = subtle
 
     // Текст
-    static let textPrimary = dynamic(hex(0x16161A), hex(0xF4F4F5))
-    static let textSecondary = dynamic(hex(0x54555B), hex(0xB8B8BE))
-    static let textTertiary = dynamic(hex(0x727379), hex(0x8E8E95))
-    static let textQuaternary = dynamic(hex(0x8C8D92), hex(0x76767D))
-    static let textDisabled = dynamic(hex(0xB9BABD), hex(0x55555B))
+    static let textPrimary = dynamic(hex(0x000000), hex(0xFFFFFF))
+    static let textSecondary = dynamic(hex(0x2A2F45), hex(0xC4C4CA))
+    static let textTertiary = dynamic(hex(0x5B6078), hex(0x85858D))
+    static let textQuaternary = dynamic(hex(0x777D96), hex(0x6B6B73))
+    static let textDisabled = dynamic(hex(0xAFB6CE), hex(0x3E3E44))
     static let textPlaceholder = textQuaternary
-    static let textOnAccent = dynamic(hex(0xFFFFFF), hex(0x021409))
-    /// Зелёный текстом - на белом чуть темнее заливки, чтобы читался.
-    static let textAccent = dynamic(hex(0x0B8E42), hex(0x3DEB8C))
-    static let textSuccess = textAccent
-    static let textWarning = dynamic(hex(0x9A5B0B), hex(0xEBB55A))
+    static let textOnAccent = dynamic(hex(0xFFFFFF), hex(0xFFFFFF))
+    /// Кобальт текстом: в тёмной теме светлее, чтобы читался на чёрном.
+    static let textAccent = dynamic(hex(0x0033E6), hex(0x6F8FFF))
+    static let textSuccess = success
+    static let textWarning = warning
     static let textDanger = danger
     static let textInfo = textAccent
 
@@ -80,34 +87,44 @@ enum NL {
     static let iconTertiary = textTertiary
     static let iconAccent = textAccent
 
-    // Границы: полупрозрачные нейтральные - кроме фокуса и ошибки
-    static let border = dynamic(ink(0.10), glow(0.10))
-    static let borderSubtle = dynamic(hex(0xEDEDEB), hex(0x27272B))
-    static let borderStrong = dynamic(ink(0.18), glow(0.18))
-    static let borderHover = dynamic(ink(0.15), glow(0.15))
-    static let borderFocus = accent
+    // Линии - сплошные
+    static let border = dynamic(hex(0xE3E7F3), hex(0x232326))
+    static let borderSubtle = dynamic(hex(0xEDF0F8), hex(0x1C1C1F))
+    static let borderStrong = dynamic(hex(0xC9D0E6), hex(0x3A3A40))
+    static let borderHover = textPrimary
+    static let borderFocus = textAccent
     static let borderDanger = danger
-    static let ringFocus = dynamic(hex(0x0FA84F, 0.28), hex(0x3DEB8C, 0.32))
-    static let sidebarBorder = dynamic(hex(0xE2E2DF), hex(0x232326))
+    static let ringFocus = textAccent
+    static let sidebarBorder = sidebar
 
-    /// Тонкий верхний блик поднятых поверхностей - только в тёмной теме.
-    static let raisedHighlight = dynamic(white(0), white(0.04))
+    /// Клавиша в подсказке сочетания: плашка и её кромка.
+    static let key = dynamic(hex(0xFFFFFF), hex(0x1B1B1E))
+    static let keyLine = dynamic(hex(0xD7DEF2), hex(0x333338))
+
+    /// В «Шёлке» бликов у поверхностей нет.
+    static let raisedHighlight = Color.clear
+}
+
+/// Толщина линии - одна на всё: обводки, разделители, иконки.
+enum Stroke {
+    static let line: CGFloat = 1.5
 }
 
 // MARK: - шрифт
 
-/// Шкала Northline: размер / межстрочный / трекинг / насыщенность. Один
-/// шрифт на всё - системный; моно - только для цифр и сочетаний клавиш.
+/// Шкала «Шёлка» под окно приложения: заголовки и крупные числа - Unbounded
+/// с отрицательным трекингом, всё остальное - Onest. Без капса.
 enum NLType {
     case display, headingLg, heading, headingSm, headingXs
     case bodyLg, body, bodySm, label, labelSm, caption, labelXs, overline, numeric
 
     var size: CGFloat {
         switch self {
-        case .display: return 40
-        case .headingLg: return 24
-        case .heading: return 20
-        case .headingSm, .bodyLg: return 16
+        case .display: return 32
+        case .headingLg: return 22
+        case .heading: return 18
+        case .headingSm: return 14
+        case .bodyLg: return 16
         case .headingXs, .body, .numeric: return 14
         case .bodySm, .label: return 13
         case .labelSm, .caption: return 12
@@ -117,10 +134,10 @@ enum NLType {
 
     var lineHeight: CGFloat {
         switch self {
-        case .display: return 44
-        case .headingLg: return 28.8
-        case .heading: return 25
-        case .headingSm: return 22.4
+        case .display: return 34
+        case .headingLg: return 26
+        case .heading: return 22
+        case .headingSm: return 18
         case .bodyLg: return 24.8
         case .headingXs: return 19.6
         case .body, .numeric: return 21.7
@@ -132,50 +149,75 @@ enum NLType {
         }
     }
 
-    /// Трекинг в em, как в tokens.json.
+    /// Трекинг в em.
     var trackingEm: CGFloat {
         switch self {
-        case .display: return -0.02
-        case .headingLg: return -0.015
-        case .heading: return -0.01
-        case .headingSm, .headingXs: return -0.005
-        case .labelSm: return 0.005
-        case .labelXs: return 0.01
-        case .overline: return 0.04
+        case .display: return -0.035
+        case .headingLg: return -0.03
+        case .heading: return -0.025
+        case .headingSm: return -0.015
         default: return 0
         }
     }
 
     var weight: Font.Weight {
         switch self {
-        case .display, .headingLg, .heading, .headingSm, .headingXs: return .semibold
+        case .display, .headingLg, .heading: return .bold
+        case .headingSm: return .medium
+        case .headingXs: return .semibold
         case .label, .labelSm, .labelXs, .overline: return .medium
         default: return .regular
         }
     }
 
+    var isDisplay: Bool {
+        switch self {
+        case .display, .headingLg, .heading, .headingSm: return true
+        default: return false
+        }
+    }
+
     var font: Font {
-        self == .numeric
-            ? .system(size: size, weight: weight, design: .monospaced)
-            : NLFont.ui(size, weight)
+        if self == .numeric { return NLFont.ui(size, weight).monospacedDigit() }
+        return isDisplay ? NLFont.display(size, weight) : NLFont.ui(size, weight)
     }
 }
 
-/// Onest лежит в Resources/Fonts и регистрируется при запуске; нет файла -
-/// системный шрифт, вид тот же по размерам.
+/// Onest и Unbounded лежат в Resources/Fonts и регистрируются при запуске;
+/// нет файла - системный шрифт, вид тот же по размерам.
 enum NLFont {
     static let family = "Onest"
     private static var registered = false
+    private static var displayRegistered = false
 
     static func register() {
-        guard !registered, let url = Bundle.main.url(forResource: "Onest", withExtension: "ttf",
-                                                    subdirectory: "Fonts") else { return }
-        registered = CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-            || NSFont(name: family, size: 12) != nil
+        if !registered, let url = Bundle.main.url(forResource: "Onest", withExtension: "ttf",
+                                                  subdirectory: "Fonts") {
+            registered = CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+                || NSFont(name: family, size: 12) != nil
+        }
+        if !displayRegistered {
+            var ok = true
+            for name in ["Unbounded-Medium", "Unbounded-Bold"] {
+                guard let url = Bundle.main.url(forResource: name, withExtension: "ttf", subdirectory: "Fonts")
+                else { ok = false; continue }
+                if !CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil),
+                   NSFont(name: name, size: 12) == nil { ok = false }
+            }
+            displayRegistered = ok
+        }
     }
 
     static func ui(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         registered ? .custom(family, size: size).weight(weight) : .system(size: size, weight: weight)
+    }
+
+    /// Unbounded: 700 - заголовки, 500 - карточки и числа. Широкий - кегль
+    /// меньше, чем был бы у Onest на том же месте.
+    static func display(_ size: CGFloat, _ weight: Font.Weight = .bold) -> Font {
+        let bold = weight == .bold || weight == .heavy || weight == .black || weight == .semibold
+        guard displayRegistered else { return .system(size: size, weight: bold ? .bold : .medium) }
+        return .custom(bold ? "Unbounded-Bold" : "Unbounded-Medium", size: size)
     }
 }
 
@@ -185,7 +227,12 @@ extension View {
         font(style.font)
             .tracking(style.size * style.trackingEm)
             .lineSpacing(max(0, style.lineHeight - style.size * 1.2))
-            .textCase(style == .overline ? .uppercase : nil)
+    }
+
+    /// Заголовок Unbounded произвольного кегля с трекингом «Шёлка».
+    func nlDisplay(_ size: CGFloat, _ weight: Font.Weight = .bold) -> some View {
+        font(NLFont.display(size, weight))
+            .tracking(-size * (size >= 24 ? 0.035 : 0.02))
     }
 }
 
@@ -219,95 +266,78 @@ enum Space {
     static let contentMax: CGFloat = 760
 }
 
+/// Squircle-радиусы «Шёлка» в масштабе окна: поля - md, карточки - xl,
+/// шёлк - silk. Кнопки, теги и переключатели - всегда таблетка.
 enum Radius {
-    static let xs: CGFloat = 4
-    static let sm: CGFloat = 6
-    static let md: CGFloat = 8
-    static let lg: CGFloat = 10
-    static let xl: CGFloat = 12
+    static let xs: CGFloat = 6
+    static let sm: CGFloat = 8
+    static let md: CGFloat = 12
+    static let lg: CGFloat = 14
+    static let xl: CGFloat = 20
+    static let silk: CGFloat = 28
 }
 
 enum Size {
-    static let controlSm: CGFloat = 28
-    static let controlMd: CGFloat = 32
+    static let controlSm: CGFloat = 30
+    static let controlMd: CGFloat = 36
     static let control2xs: CGFloat = 20
     static let iconSm: CGFloat = 16
     static let iconMd: CGFloat = 20
     static let iconXl: CGFloat = 32
     static let rowHeight: CGFloat = 44
-    static let sidebar: CGFloat = 228
+    static let sidebar: CGFloat = 220
 }
 
 // MARK: - тени
 
-/// Тени Northline: нейтральные, двуслойные, размытие не больше 24pt. У
-/// карточки тени нет никогда - только у всплывающего.
+/// В «Шёлке» теней нет: глубину дают контраст и шёлк. Уровни оставлены,
+/// чтобы старые вызовы не ломались, - всплывающее отделяет линия.
 enum NLShadow { case xs, md, lg, xl }
 
 extension View {
-    @ViewBuilder
-    func nlShadow(_ level: NLShadow) -> some View {
-        switch level {
-        case .xs:
-            shadow(color: .black.opacity(0.06), radius: 1, y: 1)
-        case .md:
-            shadow(color: .black.opacity(0.08), radius: 2, y: 2)
-                .shadow(color: .black.opacity(0.10), radius: 4, y: 4)
-        case .lg:
-            shadow(color: .black.opacity(0.10), radius: 4, y: 4)
-                .shadow(color: .black.opacity(0.16), radius: 8, y: 8)
-        case .xl:
-            shadow(color: .black.opacity(0.12), radius: 8, y: 8)
-                .shadow(color: .black.opacity(0.18), radius: 12, y: 16)
-        }
-    }
+    func nlShadow(_ level: NLShadow) -> some View { self }
 }
 
 // MARK: - поверхности
 
 extension View {
-    /// Карточка: surface, тонкая тёплая граница и едва заметная тень под
-    /// формой (тень у фигуры, а не у содержимого - дёшево при прокрутке).
-    func nlCard(padding: CGFloat? = Space.insetLg, radius: CGFloat = 14) -> some View {
+    /// Карточка: сплошная surface, squircle, без рамки и тени.
+    func nlCard(padding: CGFloat? = Space.insetLg, radius: CGFloat = Radius.xl) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return self.padding(padding ?? 0)
             .frame(maxWidth: .infinity, alignment: .leading)
             .clipShape(shape)
-            .background {
-                shape.fill(NL.surface)
-                    .shadow(color: .black.opacity(0.05), radius: 1.5, y: 1)
-            }
-            .overlay { shape.strokeBorder(NL.border, lineWidth: 1) }
+            .background(NL.surface, in: shape)
     }
 
-    /// Всплывающее: surface + граница + тень уровня и блик сверху в тёмной теме.
+    /// Всплывающее: popover и линия line-soft 1.5.
     func nlRaised(_ level: NLShadow, radius: CGFloat = Radius.lg) -> some View {
-        background(NL.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        background(NL.popover, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(NL.border, lineWidth: 1)
+                    .strokeBorder(NL.border, lineWidth: Stroke.line)
             }
-            .overlay(alignment: .top) {
-                NL.raisedHighlight.frame(height: 1).padding(.horizontal, radius)
-            }
-            .nlShadow(level)
     }
 }
 
 // MARK: - движение
 
-/// Движение - пружины без отскока: быстро стартуют и мягко садятся, а
-/// прерванная на середине анимация продолжается от текущей скорости, без рывка.
-/// Наведение и нажатие - самые короткие, окна и разделы - длиннее.
+/// Движение «Шёлка»: мягко в начале, точно в конце (ease-out), без пружин
+/// и перелёта. Наведение и нажатие - самые короткие, блоки - длиннее.
 enum Motion {
-    static let fast = Animation.spring(response: 0.18, dampingFraction: 1)
-    static let base = Animation.spring(response: 0.26, dampingFraction: 0.95)
-    static let moderate = Animation.spring(response: 0.32, dampingFraction: 0.9)
-    static let slow = Animation.spring(response: 0.45, dampingFraction: 0.9)
-    /// Смена положения (индикатор вкладки) - с лёгкой живостью.
-    static let position = Animation.spring(response: 0.3, dampingFraction: 0.82)
-    /// Появление всплывающего (капсула записи).
-    static let pop = Animation.spring(response: 0.34, dampingFraction: 0.72)
+    private static func out(_ d: Double) -> Animation { .timingCurve(0.2, 0.8, 0.2, 1, duration: d) }
+
+    /// dur-fast 160: наведение, нажатие.
+    static let fast = out(0.16)
+    /// dur-base 320: переключатель, вкладка, раскрытие.
+    static let base = out(0.32)
+    static let moderate = out(0.32)
+    /// dur-slow 700: появление крупного блока.
+    static let slow = out(0.7)
+    /// ease-silk: смена положения (выбранный пункт, вкладка).
+    static let position = Animation.timingCurve(0.6, 0, 0.2, 1, duration: 0.32)
+    /// Появление капсулы записи - без перелёта.
+    static let pop = out(0.32)
 }
 
 extension View {

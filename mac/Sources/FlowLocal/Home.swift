@@ -1,8 +1,9 @@
+import AppKit
 import SwiftUI
 
 // «Главная» - ради одного: открыть окно, взять недавнюю диктовку и уйти.
 // Сверху приветствие и сочетание, под ним то, что требует внимания, и
-// живая запись, если идёт. Дальше - четыре числа за день и диктовки
+// живая запись, если идёт. Дальше - четыре числа строкой и диктовки
 // сегодня: щелчок по строке копирует. Пока диктовок нет - первые шаги.
 struct HomeView: View {
     @EnvironmentObject var state: AppState
@@ -35,10 +36,9 @@ struct HomeView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: Space.s2) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(greeting)
-                .font(NLFont.ui(30, .bold))
-                .tracking(-0.75)
+                .nlDisplay(24)
                 .foregroundStyle(NL.textPrimary)
             HStack(spacing: 6) {
                 Text("Удерживайте")
@@ -47,7 +47,7 @@ struct HomeView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.9)
             }
-            .font(NLFont.ui(14.5))
+            .font(NLFont.ui(14))
             .foregroundStyle(NL.textSecondary)
         }
     }
@@ -62,7 +62,7 @@ struct HomeView: View {
     }
 
     private var stats: some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .top, spacing: Space.s6) {
             StatTile(value: grouped(state.wordsToday), label: plural(state.wordsToday, "слово", "слова", "слов") + " сегодня")
             StatTile(value: grouped(state.dictationsToday),
                      label: plural(state.dictationsToday, "диктовка", "диктовки", "диктовок"))
@@ -90,7 +90,7 @@ struct HomeView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Text(today.isEmpty ? "Недавние" : "Сегодня")
-                    .font(NLFont.ui(15, .bold))
+                    .nlDisplay(14, .medium)
                     .foregroundStyle(NL.textPrimary)
                 Spacer()
                 Button {
@@ -98,7 +98,7 @@ struct HomeView: View {
                 } label: {
                     Text("Вся история →")
                         .font(NLFont.ui(13, .medium))
-                        .foregroundStyle(NL.textAccent)
+                        .foregroundStyle(NL.textSecondary)
                 }
                 .buttonStyle(.plain)
             }
@@ -108,29 +108,26 @@ struct HomeView: View {
     }
 }
 
-/// Число и подпись в карточке.
+/// Число и подпись - строкой, без карточки.
 struct StatTile: View {
     let value: String
     let label: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(value)
-                .font(NLFont.ui(22, .bold))
-                .tracking(-0.4)
+                .nlDisplay(22, .medium)
                 .monospacedDigit()
                 .foregroundStyle(NL.textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .contentTransition(.numericText())
             Text(label)
-                .nlType(.caption)
+                .font(NLFont.ui(12.5))
                 .foregroundStyle(NL.textTertiary)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .nlCard(padding: 0, radius: 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .motion(Motion.slow, value: value)
         .accessibilityElement(children: .combine)
     }
@@ -168,4 +165,25 @@ private struct AttentionBanner: View {
         .transition(.opacity)
         .motion(Motion.moderate, value: state.statusText)
     }
+}
+
+/// Кадр кобальтового шёлка (Resources/Silk.jpg) во всю площадь - фон
+/// единственной шёлковой карточки окна. Кадра нет - сплошной кобальт.
+struct SilkFill: View {
+    var body: some View {
+        ZStack {
+            NL.accent
+            if let image = SilkImage.shared {
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+enum SilkImage {
+    static let shared: NSImage? = Bundle.main.url(forResource: "Silk", withExtension: "jpg")
+        .flatMap { NSImage(contentsOf: $0) }
 }

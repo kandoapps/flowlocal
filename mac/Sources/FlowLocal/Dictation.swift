@@ -44,7 +44,7 @@ struct EntryList: View {
                 EntryRow(entry: entry, actions: actions, showDay: showDay)
                     .id(entry.id)
                     .overlay(alignment: .top) {
-                        if index > 0 { NL.borderSubtle.frame(height: 1) }
+                        if index > 0 { NL.border.frame(height: Stroke.line) }
                     }
                     .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: -8)),
                                             removal: .opacity))
@@ -281,21 +281,23 @@ extension View {
 struct KeyCaps: View {
     let preset: HotkeyPreset
     var size: CGFloat = 12.5
+    /// На шёлке - белые линии и белый текст.
+    var onSilk = false
 
     var body: some View {
-        HStack(spacing: size > 13 ? 6 : 3) {
+        HStack(spacing: size > 13 ? 6 : 4) {
             ForEach(Array(preset.keys.enumerated()), id: \.offset) { _, key in
                 Text(KeyGlyph.short(key))
-                    .font(NLFont.ui(size, .semibold))
-                    .foregroundStyle(NL.textPrimary)
-                    .padding(.horizontal, size > 13 ? 10 : 6)
-                    .frame(minWidth: size > 13 ? 34 : 22, minHeight: size > 13 ? 34 : 22)
-                    .background(NL.surface, in: RoundedRectangle(cornerRadius: size > 13 ? 8 : 6, style: .continuous))
+                    .font(NLFont.ui(size, .medium))
+                    .foregroundStyle(onSilk ? Color.white : NL.textPrimary)
+                    .padding(.horizontal, size > 13 ? 10 : 7)
+                    .frame(minWidth: size > 13 ? 34 : 22, minHeight: size > 13 ? 32 : 22)
+                    .background(onSilk ? Color.clear : NL.key,
+                                in: RoundedRectangle(cornerRadius: size > 13 ? 8 : 6, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: size > 13 ? 8 : 6, style: .continuous)
-                            .strokeBorder(NL.borderStrong, lineWidth: 1)
+                            .strokeBorder(onSilk ? Color.white : NL.keyLine, lineWidth: Stroke.line)
                     }
-                    .shadow(color: .black.opacity(0.08), radius: 0, y: 1)
             }
         }
         .accessibilityElement(children: .ignore)

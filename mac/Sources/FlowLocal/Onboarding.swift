@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Первый запуск, пока диктовок нет: три шага карточкой и проба. Пройденный
-// шаг получает зелёную галочку, проба проступает, когда готово всё.
+// шаг получает чёрную галочку, проба проступает, когда готово всё.
 struct OnboardingView: View {
     @EnvironmentObject var state: AppState
     let actions: AppActions
@@ -14,8 +14,7 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 28) {
                 VStack(alignment: .leading, spacing: Space.s2) {
                     Text("Три шага — и можно говорить")
-                        .font(NLFont.ui(30, .bold))
-                        .tracking(-0.75)
+                        .nlDisplay(26)
                         .foregroundStyle(NL.textPrimary)
                     Text("Диктуйте в любом приложении. Звук и текст не покидают этот Mac — без аккаунта и облака.")
                         .font(NLFont.ui(14.5))
@@ -28,23 +27,23 @@ struct OnboardingView: View {
                     Step(number: 1, title: "Микрофон", detail: "Слушает, только пока вы держите клавишу.",
                          done: state.micGranted) {
                         Button("Разрешить") { openMicrophoneAccess(state) }
-                            .buttonStyle(InkButtonStyle())
+                            .nlButton(.secondary)
                     }
                     Step(number: 2, title: "Универсальный доступ", detail: "Чтобы текст сам вставлялся туда, где курсор.",
                          done: state.axTrusted) {
                         Button("Разрешить", action: openAccessibilityAccess)
-                            .buttonStyle(InkButtonStyle())
+                            .nlButton(.secondary)
                     }
-                    .overlay(alignment: .top) { NL.borderSubtle.frame(height: 1) }
+                    .overlay(alignment: .top) { NL.border.frame(height: Stroke.line) }
                     modelsStep
-                        .overlay(alignment: .top) { NL.borderSubtle.frame(height: 1) }
+                        .overlay(alignment: .top) { NL.border.frame(height: Stroke.line) }
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 22)
                 .nlCard(padding: 0)
 
                 VStack(alignment: .leading, spacing: 14) {
                     Text(allDone ? "Всё готово — попробуйте" : "Потом — первая диктовка")
-                        .font(NLFont.ui(15, .bold))
+                        .nlDisplay(14, .medium)
                         .foregroundStyle(NL.textPrimary)
                         .contentTransition(.opacity)
                     HStack(spacing: 8) {
@@ -77,7 +76,7 @@ struct OnboardingView: View {
              failed: modelsFailed) {
             if modelsFailed {
                 Button("Журнал", action: actions.openLog)
-                    .buttonStyle(InkButtonStyle())
+                    .nlButton(.secondary)
             } else {
                 IndeterminateBar()
                     .frame(width: 96, height: 4)
@@ -113,14 +112,14 @@ private struct Step<Action: View>: View {
         HStack(spacing: 14) {
             ZStack {
                 Circle()
-                    .fill(done ? NL.accent : .clear)
+                    .fill(done ? NL.textPrimary : .clear)
                 Circle()
                     .strokeBorder(NL.borderStrong, lineWidth: 1.5)
                     .opacity(done ? 0 : 1)
                 if done {
                     Image(systemName: "checkmark")
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(NL.textOnAccent)
+                        .foregroundStyle(NL.canvas)
                         .transition(.scale(scale: 0.5).combined(with: .opacity))
                 } else {
                     Text("\(number)")
@@ -155,7 +154,7 @@ private struct Step<Action: View>: View {
     }
 }
 
-/// Плотная кнопка цвета чернил - главное действие шага.
+/// Кобальтовая таблетка - главное действие окна («Сохранить»).
 struct InkButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         InkBody(configuration: configuration)
@@ -167,14 +166,14 @@ struct InkButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(NLFont.ui(13, .semibold))
-                .foregroundStyle(NL.canvas)
-                .padding(.horizontal, 14)
-                .frame(height: 30)
-                .background(NL.textPrimary.opacity(hover ? 0.88 : 1),
-                            in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .scaleEffect(configuration.isPressed ? 0.97 : 1)
-                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .font(NLFont.ui(13.5, .medium))
+                .foregroundStyle(NL.textOnAccent)
+                .padding(.horizontal, 18)
+                .frame(height: Size.controlMd)
+                .background(configuration.isPressed ? NL.accentActive : NL.accent, in: Capsule(style: .continuous))
+                .scaleEffect(configuration.isPressed ? 0.98 : 1)
+                .offset(y: hover && !configuration.isPressed ? -1 : 0)
+                .contentShape(Capsule(style: .continuous))
                 .onHover { hover = $0 }
                 .animation(Motion.fast, value: hover)
                 .animation(Motion.fast, value: configuration.isPressed)

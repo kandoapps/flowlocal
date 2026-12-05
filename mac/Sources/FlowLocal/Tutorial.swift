@@ -273,8 +273,7 @@ private struct StepTitle: View {
                 Text(kicker).font(NLFont.ui(13, .semibold)).foregroundStyle(NL.textAccent)
             }
             Text(title)
-                .font(NLFont.ui(30, .heavy))
-                .tracking(-0.6)
+                .nlDisplay(26)
                 .foregroundStyle(NL.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             if let subtitle {
@@ -453,7 +452,7 @@ private struct PermissionsStep: View {
                     if state.micGranted { Text("Готово").font(NLFont.ui(13.5, .semibold)).foregroundStyle(NL.textAccent) }
                     else { Button("Разрешить") { openMicrophoneAccess(state) }.buttonStyle(InkButtonStyle()) }
                 }
-                NL.borderSubtle.frame(height: 1)
+                NL.border.frame(height: Stroke.line)
                 CardRow(title: "Универсальный доступ", detail: "Чтобы текст сам вставлялся туда, где курсор. Без него диктовка ляжет в буфер обмена — ⌘V руками.") {
                     DoneMark(done: state.axTrusted, number: 2)
                 } trailing: {
@@ -633,11 +632,11 @@ private struct RecognitionStep: View {
             VStack(spacing: 0) {
                 part("Python и библиотеки", "130 МБ", done: state.setupStep == nil && !PythonSetup.needed,
                      active: state.setupStep != nil, note: state.setupStep.map { _ in state.startingNote }, fraction: pythonFraction)
-                NL.borderSubtle.frame(height: 1)
+                NL.border.frame(height: Stroke.line)
                 part("GigaAM v3 — русский", "ставит знаки, пишет числа цифрами", done: state.backend == .ready,
                      active: state.setupStep == nil && state.backend == .starting,
                      note: "\(Int(models.ruMB)) из \(Int(ModelProgress.ruTotal / 1_000_000)) МБ", fraction: models.ru)
-                NL.borderSubtle.frame(height: 1)
+                NL.border.frame(height: Stroke.line)
                 part("Parakeet — английский", "и английские слова в коде", done: state.englishReady,
                      active: state.backend == .ready && !state.englishReady,
                      note: "\(Int(models.enMB)) из \(Int(ModelProgress.enTotal / 1_000_000)) МБ", fraction: models.en)
@@ -857,7 +856,7 @@ private struct StylesStep: View {
                         .labelsHidden().pickerStyle(.menu).fixedSize()
                     }
                     .padding(.horizontal, 18).padding(.vertical, 10)
-                    NL.borderSubtle.frame(height: 1)
+                    NL.border.frame(height: Stroke.line)
                 }
                 HStack(spacing: 14) {
                     RoundedRectangle(cornerRadius: 8, style: .continuous).fill(NL.subtle).frame(width: 30, height: 30)
@@ -932,7 +931,7 @@ private struct CodeStep: View {
                 .padding(.horizontal, 18).padding(.vertical, 10)
                 .background(NL.canvas)
                 ForEach(examples, id: \.0) { said, got in
-                    NL.borderSubtle.frame(height: 1)
+                    NL.border.frame(height: Stroke.line)
                     HStack {
                         Text(said).font(NLFont.ui(14)).foregroundStyle(NL.textPrimary).frame(maxWidth: .infinity, alignment: .leading)
                         Text(got).font(.system(size: 13.5, design: .monospaced)).foregroundStyle(NL.textAccent).frame(maxWidth: .infinity, alignment: .leading)
@@ -1100,7 +1099,7 @@ private struct DoneStep: View {
                     Image(systemName: "checkmark").font(.system(size: 17, weight: .bold)).foregroundStyle(NL.textOnAccent)
                 }
                 .frame(width: 40, height: 40)
-                Text("Всё готово — можно говорить").font(NLFont.ui(30, .heavy)).tracking(-0.6).foregroundStyle(NL.textPrimary)
+                Text("Всё готово — можно говорить").nlDisplay(26).foregroundStyle(NL.textPrimary)
             }
             Text(.init("Зажмите **\(state.hotkey.label)** в любом окне. Последние мелочи — и FlowLocal не будет задавать вопросов."))
                 .font(NLFont.ui(15)).foregroundStyle(NL.textSecondary)
@@ -1134,11 +1133,11 @@ private struct DoneStep: View {
                 ToggleRow(title: "Запускать при входе в систему",
                           detail: "Чтобы диктовка работала сразу после включения Мака.",
                           isOn: Binding(get: { state.launchAtLogin }, set: { hooks.setLaunchAtLogin($0) }))
-                NL.borderSubtle.frame(height: 1)
+                NL.border.frame(height: Stroke.line)
                 ToggleRow(title: "Звук начала и конца записи",
                           detail: "Тихий щелчок — слышно, что FlowLocal начал слушать.",
                           isOn: $state.sounds)
-                NL.borderSubtle.frame(height: 1)
+                NL.border.frame(height: Stroke.line)
                 HStack(spacing: 16) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Капсула записи").font(NLFont.ui(14.5, .semibold)).foregroundStyle(NL.textPrimary)

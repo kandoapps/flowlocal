@@ -32,7 +32,7 @@ struct StatsView: View {
                 .padding(.top, 22)
                 .padding(.bottom, 14)
                 .nlCard(padding: 0)
-            HStack(spacing: 10) {
+            HStack(alignment: .top, spacing: Space.s6) {
                 StatTile(value: state.speedWPM > 0 ? "\(state.speedWPM) сл/мин" : "—", label: "скорость речи")
                 StatTile(value: ratio, label: "быстрее клавиатуры")
                 StatTile(value: averageLength, label: "средняя диктовка")
@@ -44,18 +44,17 @@ struct StatsView: View {
     private func hero(words: Int) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("За последние \(period.rawValue) \(plural(period.rawValue, "день", "дня", "дней"))")
-                .font(NLFont.ui(13.5, .medium))
-                .foregroundStyle(NL.textTertiary)
+                .font(NLFont.ui(14, .medium))
+                .foregroundStyle(NL.textSecondary)
                 .contentTransition(.opacity)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(grouped(words))
-                    .font(NLFont.ui(52, .bold))
-                    .tracking(-1.8)
+                    .nlDisplay(48, .medium)
                     .monospacedDigit()
                     .foregroundStyle(NL.textPrimary)
                     .contentTransition(.numericText())
                 Text(plural(words, "слово", "слова", "слов"))
-                    .font(NLFont.ui(20, .medium))
+                    .font(NLFont.ui(18, .medium))
                     .foregroundStyle(NL.textSecondary)
             }
             Text(savedLine)
@@ -96,7 +95,7 @@ struct StatsView: View {
         ]
         return VStack(alignment: .leading, spacing: 10) {
             Text("За всё время")
-                .font(NLFont.ui(15, .bold))
+                .nlDisplay(14, .medium)
                 .foregroundStyle(NL.textPrimary)
             VStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
@@ -104,18 +103,18 @@ struct StatsView: View {
                         Text(row.0).foregroundStyle(NL.textSecondary)
                         Spacer(minLength: Space.s4)
                         Text(row.1)
-                            .fontWeight(.semibold)
+                            .font(NLFont.display(14, .medium))
                             .monospacedDigit()
                             .foregroundStyle(NL.textPrimary)
                     }
                     .font(NLFont.ui(14))
                     .frame(height: 44)
                     .overlay(alignment: .top) {
-                        if index > 0 { NL.borderSubtle.frame(height: 1) }
+                        if index > 0 { NL.border.frame(height: Stroke.line) }
                     }
                 }
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 22)
             .padding(.vertical, 4)
             .nlCard(padding: 0)
             Text("Сравнение — со скоростью набора 40 слов в минуту.")
@@ -126,44 +125,17 @@ struct StatsView: View {
     }
 }
 
-/// «Неделя / Месяц»: подложка и карточка выбранного, которая переезжает.
+/// «Неделя / Месяц» - сегменты «Шёлка».
 private struct PeriodSwitch: View {
     @Binding var selection: StatsView.Period
-    @Namespace private var thumb
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(StatsView.Period.allCases) { item in
-                let selected = selection == item
-                Button {
-                    withMotion(Motion.position) { selection = item }
-                } label: {
-                    Text(item.title)
-                        .font(NLFont.ui(12.5, .medium))
-                        .foregroundStyle(selected ? NL.textPrimary : NL.textSecondary)
-                        .padding(.horizontal, 12)
-                        .frame(height: 28)
-                        .background {
-                            if selected {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(NL.surface)
-                                    .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
-                                    .matchedGeometryEffect(id: "period", in: thumb)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
-        .padding(3)
-        .background(NL.hover, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        SilkSegmented(items: StatsView.Period.allCases, selection: $selection) { $0.title }
     }
 }
 
-/// Слова по дням столбиками. Сегодня - акцентом, остальные - тёплой
-/// ступенью, наведённый темнеет; над ним - число. Столбики вырастают при
+/// Слова по дням столбиками. Сегодня - цветом ink, остальные - line-soft,
+/// наведённый - кобальтом; над ним - число. Столбики вырастают при
 /// появлении один за другим.
 private struct BarChart: View {
     let days: [DayWords]
@@ -185,7 +157,7 @@ private struct BarChart: View {
                     let showValue = isHovered || (hovered == nil && today && day.words > 0)
                     let height = day.words == 0 ? 3 : max(4, CGFloat(day.words) / CGFloat(peak) * plot)
                     RoundedRectangle(cornerRadius: dense ? 3 : 7, style: .continuous)
-                        .fill(today ? NL.accent : isHovered ? NL.chartBarHover : NL.chartBar)
+                        .fill(isHovered ? NL.chartBarHover : today ? NL.textPrimary : NL.chartBar)
                         .frame(maxWidth: 56)
                         .frame(height: grown ? height : 0)
                         .overlay(alignment: .top) {
@@ -213,7 +185,7 @@ private struct BarChart: View {
             .frame(height: plot + 24)
             .animation(Motion.moderate, value: days.map(\.words))
             .animation(Motion.fast, value: hovered)
-            NL.borderSubtle.frame(height: 1)
+            NL.border.frame(height: Stroke.line)
             HStack(spacing: dense ? 4 : 14) {
                 ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
                     let today = Calendar.current.isDateInToday(day.date)

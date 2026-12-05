@@ -60,8 +60,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
 // MARK: - общие кирпичики
 
-/// Выбор из нескольких вариантов: подложка, выбранный вариант - карточкой,
-/// которая переезжает под новый.
+/// Выбор из нескольких вариантов - те же сегменты, что SilkSegmented.
 struct SegmentedChoice<T: Hashable>: View {
     let options: [(T, String)]
     @Binding var selection: T
@@ -69,26 +68,25 @@ struct SegmentedChoice<T: Hashable>: View {
     @Namespace private var thumb
 
     var body: some View {
-        HStack(spacing: 1) {
+        HStack(spacing: 2) {
             ForEach(options.indices, id: \.self) { i in
                 let (value, title) = options[i]
                 let selected = selection == value
                 Button {
-                    withMotion(Motion.base) { selection = value }
+                    withMotion(Motion.position) { selection = value }
                 } label: {
                     Text(title)
-                        .font(NLFont.ui(large ? 13.5 : 13, selected ? .semibold : .medium))
+                        .font(NLFont.ui(large ? 13.5 : 13, .medium))
                         .foregroundStyle(selected ? NL.textPrimary : NL.textSecondary)
-                        .padding(.horizontal, large ? 16 : 12)
+                        .padding(.horizontal, large ? 16 : 13)
                         .frame(height: large ? 32 : 28)
                         .background {
                             if selected {
-                                RoundedRectangle(cornerRadius: large ? 8 : 7, style: .continuous)
-                                    .fill(NL.surface)
-                                    .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+                                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                    .fill(NL.key)
                                     .overlay {
-                                        RoundedRectangle(cornerRadius: large ? 8 : 7, style: .continuous)
-                                            .strokeBorder(NL.border, lineWidth: 1)
+                                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                            .strokeBorder(NL.keyLine, lineWidth: Stroke.line)
                                     }
                                     .matchedGeometryEffect(id: "thumb", in: thumb)
                             }
@@ -99,8 +97,8 @@ struct SegmentedChoice<T: Hashable>: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(large ? 3 : 2)
-        .background(NL.subtle, in: RoundedRectangle(cornerRadius: large ? 11 : 9, style: .continuous))
+        .padding(3)
+        .background(NL.surface, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         .fixedSize()
     }
 }
@@ -134,7 +132,7 @@ struct SettingRow<Control: View>: View {
 }
 
 struct RowDivider: View {
-    var body: some View { NL.borderSubtle.frame(height: 1) }
+    var body: some View { NL.border.frame(height: Stroke.line) }
 }
 
 /// Группа: заголовок, карточка со строками и пояснение под ней.
@@ -165,19 +163,9 @@ struct NLTextField: View {
             .font(NLFont.ui(13.5))
             .foregroundStyle(NL.textPrimary)
             .focused($focused)
-            .padding(.horizontal, 11)
-            .frame(height: 32)
-            .background(NL.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(focused ? NL.borderFocus : NL.borderStrong, lineWidth: 1)
-            }
-            .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(NL.ringFocus)
-                    .padding(-3)
-                    .opacity(focused ? 1 : 0)
-            }
+            .padding(.horizontal, 14)
+            .frame(height: Size.controlMd)
+            .silkField(focused)
             .animation(Motion.base, value: focused)
     }
 }
@@ -294,15 +282,7 @@ private struct HotkeysGroup: View {
                         }
                         .padding(.horizontal, 8)
                         .frame(minHeight: 34)
-                        .background(NL.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .strokeBorder(isRecording ? NL.borderFocus : NL.borderStrong, lineWidth: 1)
-                        }
-                        .background {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(NL.ringFocus).padding(-3).opacity(isRecording ? 1 : 0)
-                        }
+                        .silkField(isRecording)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -445,12 +425,12 @@ private struct CapsulePreview: View {
         }
         .frame(height: 200)
         .frame(maxWidth: .infinity)
-        .background(NL.subtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(NL.canvas, in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         .overlay(alignment: .top) {
-            NL.borderSubtle.frame(height: 22).clipShape(UnevenRoundedRectangle(topLeadingRadius: 14, topTrailingRadius: 14))
+            NL.border.frame(height: 22).clipShape(UnevenRoundedRectangle(topLeadingRadius: Radius.lg, topTrailingRadius: Radius.lg))
         }
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(NL.border, lineWidth: 1) }
+        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: Radius.lg, style: .continuous).strokeBorder(NL.border, lineWidth: Stroke.line) }
         .motion(Motion.pop, value: state.showPill)
         .motion(Motion.moderate, value: state.pillPosition)
         .accessibilityElement(children: .ignore)
@@ -611,7 +591,7 @@ private struct CleanupSample: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(NL.canvas, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(NL.canvas, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         .motion(Motion.base, value: state.cleaned(raw))
     }
 

@@ -67,7 +67,7 @@ struct ActivityCalendar: View {
             Text(words > 0
                  ? "\(wordsLabel(words)) за \(isCurrentYear ? "последний год" : yearTitle) · \(grouped(days)) \(plural(days, "день", "дня", "дней"))"
                  : "За \(isCurrentYear ? "последний год" : yearTitle) диктовок нет")
-                .font(NLFont.ui(13, .semibold))
+                .nlDisplay(13, .medium)
                 .monospacedDigit()
                 .foregroundStyle(NL.textPrimary)
             Spacer()
@@ -269,10 +269,10 @@ struct ActivityCalendar: View {
     static func shade(_ level: Int) -> Color {
         switch level {
         case 0: return NL.chartBar
-        case 1: return NL.accent.opacity(0.28)
-        case 2: return NL.accent.opacity(0.5)
-        case 3: return NL.accent.opacity(0.75)
-        default: return NL.accent
+        case 1: return NL.heat1
+        case 2: return NL.heat2
+        case 3: return NL.heat3
+        default: return NL.chartBarHover
         }
     }
 

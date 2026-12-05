@@ -33,13 +33,9 @@ struct DictionaryView: View {
                     .foregroundStyle(NL.textPrimary)
                     .focused($fieldFocused)
                     .onSubmit(add)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 16)
                     .frame(height: 40)
-                    .background(NL.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(fieldFocused ? NL.borderFocus : NL.border, lineWidth: fieldFocused ? 1 : 0.5)
-                    }
+                    .silkField(fieldFocused)
                     .animation(Motion.base, value: fieldFocused)
                 Button("Добавить", action: add)
                     .buttonStyle(InkButtonStyle())
@@ -75,7 +71,7 @@ struct DictionaryView: View {
                     CorrectionRow(item: item) {
                         withMotion(Motion.moderate) { state.corrections.removeAll { $0.id == item.id } }
                     }
-                    .overlay(alignment: .top) { NL.borderSubtle.frame(height: 1) }
+                    .overlay(alignment: .top) { NL.border.frame(height: Stroke.line) }
                     .transition(.opacity)
                 }
                 if state.corrections.isEmpty {
@@ -85,7 +81,7 @@ struct DictionaryView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 18)
                         .frame(height: 48)
-                        .overlay(alignment: .top) { NL.borderSubtle.frame(height: 1) }
+                        .overlay(alignment: .top) { NL.border.frame(height: Stroke.line) }
                 }
             }
             .nlCard(padding: 0)
@@ -126,7 +122,7 @@ private struct TermChip: View {
         .padding(.trailing, 10)
         .frame(height: 30)
         .background(NL.surface, in: Capsule())
-        .overlay { Capsule().strokeBorder(hover ? NL.borderStrong : NL.border, lineWidth: 1) }
+        .overlay { Capsule().strokeBorder(hover ? NL.borderHover : NL.border, lineWidth: Stroke.line) }
         .onHover { hover = $0 }
         .animation(Motion.fast, value: hover)
     }

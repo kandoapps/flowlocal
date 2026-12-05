@@ -1,16 +1,17 @@
 import AppKit
 import SwiftUI
 
-// Примитивы Northline для SwiftUI: кнопки, переключатель, выпадающий
+// Примитивы «Шёлка» для SwiftUI: кнопки, переключатель, выпадающий
 // выбор, алерт, бейдж, пустое состояние, заголовок страницы, строки
 // «ключ - значение», полоса показателей. Плюс своё для диктовки: волна,
 // сочетания клавиш, действия над диктовками.
 
 // MARK: - кнопки
 
-/// .btn: primary - одно главное действие на экран, secondary - остальное,
-/// ghost - второстепенное и иконки, danger - разрушительное. Состояния
-/// меняют только фон и границу.
+/// Кнопка-таблетка «Шёлка»: primary - кобальт, одна на экран; secondary -
+/// линия 1.5 цвета ink; ghost - второстепенное и иконки; danger -
+/// разрушительное. Наведение поднимает на 1pt, нажатие - scale 0.98; цвет
+/// не меняется.
 struct NLButtonStyle: ButtonStyle {
     enum Kind { case primary, secondary, ghost, danger }
     enum Scale { case sm, md }
@@ -34,20 +35,20 @@ private struct NLButtonBody: View {
 
     var body: some View {
         let height = scale == .sm ? Size.controlSm : Size.controlMd
-        let radius = scale == .sm ? Radius.sm : Radius.md
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let shape = Capsule(style: .continuous)
         configuration.label
             .labelStyle(NLButtonLabelStyle(iconOnly: iconOnly))
             .nlType(scale == .sm ? .labelSm : .label)
             .lineLimit(1)
             .foregroundStyle(foreground)
-            .padding(.horizontal, iconOnly ? 0 : (scale == .sm ? Space.s2 : Space.s3))
+            .padding(.horizontal, iconOnly ? 0 : (scale == .sm ? Space.s3 : Space.s4))
             .frame(minWidth: iconOnly ? height : nil)
             .frame(height: height)
             .background(background, in: shape)
-            .overlay { shape.strokeBorder(border, lineWidth: 1) }
-            .shadow(color: kind == .secondary && enabled ? .black.opacity(0.04) : .clear, radius: 1, y: 1)
+            .overlay { shape.strokeBorder(border, lineWidth: Stroke.line) }
             .contentShape(shape)
+            .scaleEffect(pressed ? 0.98 : 1)
+            .offset(y: hover && !pressed && kind != .ghost ? -1 : 0)
             .onHover { hover = $0 && enabled }
             .animation(Motion.fast, value: hover)
             .animation(Motion.fast, value: configuration.isPressed)
@@ -58,9 +59,9 @@ private struct NLButtonBody: View {
     private var background: Color {
         guard enabled else { return kind == .ghost ? .clear : NL.disabled }
         switch kind {
-        case .primary: return pressed ? NL.accentActive : hover ? NL.accentHover : NL.accent
-        case .danger: return pressed ? NL.dangerActive : hover ? NL.dangerHover : NL.danger
-        case .secondary: return pressed ? NL.active : hover ? NL.hover : NL.surface
+        case .primary: return pressed ? NL.accentActive : NL.accent
+        case .danger: return pressed ? NL.dangerActive : NL.danger
+        case .secondary: return pressed ? NL.subtle : .clear
         case .ghost: return pressed ? NL.active : hover ? NL.hover : .clear
         }
     }
@@ -76,8 +77,7 @@ private struct NLButtonBody: View {
 
     private var border: Color {
         guard kind == .secondary else { return .clear }
-        if !enabled { return NL.borderSubtle }
-        return hover ? NL.borderHover : NL.border
+        return enabled ? NL.borderHover : NL.border
     }
 }
 
@@ -130,10 +130,65 @@ struct NLLinkButtonStyle: ButtonStyle {
     }
 }
 
+/// Сегменты: мягкая дорожка surface, выбранный пункт - белой плашкой с
+/// кромкой (как клавиша), она переезжает. Для 2-4 вариантов.
+struct SilkSegmented<Item: Hashable & Identifiable>: View {
+    let items: [Item]
+    @Binding var selection: Item
+    let title: (Item) -> String
+    @Namespace private var thumb
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(items) { item in
+                let selected = selection == item
+                Button {
+                    withMotion(Motion.position) { selection = item }
+                } label: {
+                    Text(title(item))
+                        .font(NLFont.ui(12.5, .medium))
+                        .foregroundStyle(selected ? NL.textPrimary : NL.textSecondary)
+                        .padding(.horizontal, 14)
+                        .frame(height: 28)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                    .fill(NL.key)
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                            .strokeBorder(NL.keyLine, lineWidth: Stroke.line)
+                                    }
+                                    .matchedGeometryEffect(id: "segment", in: thumb)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(NL.surface, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+    }
+}
+
+extension View {
+    /// Поле «Шёлка»: мягкая surface без рамки; в фокусе (или пока ждёт
+    /// ввода) - белый фон и кобальтовая линия 1.5.
+    func silkField(_ active: Bool, radius: CGFloat = Radius.md) -> some View {
+        background(active ? NL.canvas : NL.surface,
+                   in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(active ? NL.borderFocus : .clear, lineWidth: Stroke.line)
+            }
+    }
+}
+
 // MARK: - текст и структура
 
-/// .page-header: заголовок 20/600, описание 13 вторичным, справа действия,
-/// под шапкой - линия. Одна шапка на экран, без надзаголовков.
+/// Шапка страницы: заголовок Unbounded, описание ink-soft, справа действия.
+/// Без линии под шапкой - её отделяет воздух.
 struct PageHeader<Actions: View>: View {
     let title: String
     let description: String
@@ -143,10 +198,11 @@ struct PageHeader<Actions: View>: View {
         HStack(alignment: .top, spacing: Space.s4) {
             VStack(alignment: .leading, spacing: Space.s1) {
                 Text(title)
-                    .nlType(.heading)
+                    .nlType(.display)
                     .foregroundStyle(NL.textPrimary)
+                    .padding(.bottom, Space.s1)
                 Text(description)
-                    .nlType(.bodySm)
+                    .nlType(.body)
                     .foregroundStyle(NL.textSecondary)
                     .frame(maxWidth: Space.contentMax, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -154,8 +210,7 @@ struct PageHeader<Actions: View>: View {
             Spacer(minLength: 0)
             HStack(spacing: Space.s2) { actions() }
         }
-        .padding(.bottom, Space.s4)
-        .overlay(alignment: .bottom) { NL.border.frame(height: 1) }
+        .padding(.bottom, Space.s2)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -207,7 +262,7 @@ struct KVRow: View {
         }
         .padding(.vertical, Space.s2)
         .overlay(alignment: .bottom) {
-            if !last { NL.borderSubtle.frame(height: 1) }
+            if !last { NL.border.frame(height: Stroke.line) }
         }
     }
 }
@@ -266,9 +321,9 @@ struct NLAlert: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(fill, in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         .overlay {
-            if kind == .info {
+            if kind != .info {
                 RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
-                    .strokeBorder(NL.borderSubtle, lineWidth: 1)
+                    .strokeBorder(tone, lineWidth: Stroke.line)
             }
         }
     }
@@ -291,14 +346,13 @@ struct NLAlert: View {
 
     private var fill: Color {
         switch kind {
-        case .info: return NL.infoSubtle
-        case .warning: return NL.warningSubtle
-        case .danger: return NL.dangerSubtle
+        case .info: return NL.surface
+        case .warning, .danger: return NL.canvas
         }
     }
 }
 
-/// .badge: капсула 20pt, label-sm. Только для исключительного состояния.
+/// Тег-состояние: таблетка с линией 1.5 и точкой цвета состояния.
 struct NLBadge: View {
     enum Kind { case neutral, success, warning, danger }
     let title: String
@@ -311,9 +365,9 @@ struct NLBadge: View {
         }
         .nlType(.labelSm)
         .foregroundStyle(foreground)
-        .padding(.horizontal, Space.s2)
-        .frame(height: Size.control2xs)
-        .background(background, in: Capsule())
+        .padding(.horizontal, Space.s2 + 2)
+        .frame(height: Size.control2xs + 2)
+        .overlay { Capsule().strokeBorder(NL.border, lineWidth: Stroke.line) }
     }
 
     private var foreground: Color {
@@ -325,14 +379,6 @@ struct NLBadge: View {
         }
     }
 
-    private var background: Color {
-        switch kind {
-        case .neutral: return NL.subtle
-        case .success: return NL.successSubtle
-        case .warning: return NL.warningSubtle
-        case .danger: return NL.dangerSubtle
-        }
-    }
 }
 
 /// .empty-state: иконка 32 третичным, заголовок 16/600, одно предложение и
@@ -394,7 +440,7 @@ struct StatStrip: View {
                         .nlType(.caption)
                         .foregroundStyle(NL.textTertiary)
                     Text(item.value)
-                        .nlType(.headingLg)
+                        .nlDisplay(22, .medium)
                         .monospacedDigit()
                         .foregroundStyle(NL.textPrimary)
                         .lineLimit(1)
@@ -404,7 +450,7 @@ struct StatStrip: View {
                 .padding(.horizontal, Space.insetLg)
                 .padding(.vertical, Space.insetMd)
                 .overlay(alignment: .leading) {
-                    if index > 0 { NL.borderSubtle.frame(width: 1) }
+                    if index > 0 { NL.canvas.frame(width: 3) }
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -540,9 +586,9 @@ struct ShortcutValue: View {
         ShortcutText(preset: preset)
             .font(.system(size: 12, weight: .medium, design: .monospaced))
             .foregroundStyle(NL.textPrimary)
-            .padding(.horizontal, Space.s2)
-            .frame(height: 22)
-            .background(NL.subtle, in: RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
+            .padding(.horizontal, Space.s2 + 2)
+            .frame(height: 24)
+            .overlay { Capsule().strokeBorder(NL.border, lineWidth: Stroke.line) }
     }
 }
 

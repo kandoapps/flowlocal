@@ -37,7 +37,7 @@ struct StyleView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(NL.canvas, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .background(NL.canvas, in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                     Text(style.detail)
                         .font(NLFont.ui(12))
                         .foregroundStyle(NL.textTertiary)
@@ -63,7 +63,7 @@ struct StyleView: View {
                 ForEach(Array(state.appStyles.enumerated()), id: \.element.id) { index, rule in
                     AppRuleRow(rule: rule)
                         .overlay(alignment: .top) {
-                            if index > 0 { NL.borderSubtle.frame(height: 1) }
+                            if index > 0 { NL.border.frame(height: Stroke.line) }
                         }
                         .transition(.opacity)
                 }
@@ -84,7 +84,7 @@ struct StyleView: View {
                 .padding(.horizontal, 16)
                 .frame(height: 54)
                 .overlay(alignment: .top) {
-                    if !state.appStyles.isEmpty { NL.borderSubtle.frame(height: 1) }
+                    if !state.appStyles.isEmpty { NL.border.frame(height: Stroke.line) }
                 }
             }
             .nlCard(padding: 0)
@@ -264,8 +264,7 @@ struct PageTitle: View {
 
     var body: some View {
         Text(text)
-            .font(NLFont.ui(30, .bold))
-            .tracking(-0.75)
+            .nlDisplay(26)
             .foregroundStyle(NL.textPrimary)
     }
 }
@@ -277,7 +276,7 @@ struct SectionHeading: View {
 
     var body: some View {
         Text(text)
-            .font(NLFont.ui(15, .bold))
+            .nlDisplay(14, .medium)
             .foregroundStyle(NL.textPrimary)
     }
 }

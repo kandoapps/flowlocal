@@ -184,9 +184,11 @@ cp backend/server.py backend/langdetect.py backend/codemerge.py backend/requirem
 # Локализация ru: меню «Правка», «Окно», «Службы», «Завершить», поле поиска и
 # «Отменить удаление…» macOS подписывает по-русски, в тон нашим строкам.
 mkdir -p "$APP/Contents/Resources/ru.lproj"
-# Шрифт окна - Onest (OFL), регистрируется при запуске (Theme.swift).
+# Шрифты окна - Onest и Unbounded (оба OFL), регистрируются при запуске (Theme.swift).
 mkdir -p "$APP/Contents/Resources/Fonts"
-cp Resources/Fonts/Onest.ttf Resources/Fonts/OFL.txt "$APP/Contents/Resources/Fonts/"
+cp Resources/Fonts/*.ttf Resources/Fonts/OFL*.txt "$APP/Contents/Resources/Fonts/"
+# Кадр шёлка (дизайн-система Silk) - фон главной карточки.
+cp Resources/Silk.jpg "$APP/Contents/Resources/Silk.jpg"
 # Иконка - Resources/AppIcon.icns (рисует tools/make_icon.py).
 if [ -f Resources/AppIcon.icns ]; then
     cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"

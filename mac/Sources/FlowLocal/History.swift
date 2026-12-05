@@ -58,8 +58,7 @@ struct HistoryView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 Text("История")
-                    .font(NLFont.ui(30, .bold))
-                    .tracking(-0.75)
+                    .nlDisplay(26)
                     .foregroundStyle(NL.textPrimary)
                 Spacer()
                 Text(summary)
@@ -133,7 +132,7 @@ private struct DaySection: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Text(HistoryFormat.sectionTitle(day.date))
-                    .font(NLFont.ui(15, .bold))
+                    .nlDisplay(14, .medium)
                     .foregroundStyle(NL.textPrimary)
                 Spacer()
                 Text("\(day.entries.count) · \(wordsLabel(day.entries.reduce(0) { $0 + $1.words }))")
@@ -161,12 +160,12 @@ private struct DayChip: View {
                     .font(NLFont.ui(12.5, .medium))
                 Image(systemName: "xmark")
                     .font(.system(size: 9, weight: .bold))
-                    .opacity(hover ? 1 : 0.6)
+                    .foregroundStyle(hover ? NL.textPrimary : NL.textTertiary)
             }
-            .foregroundStyle(NL.textAccent)
+            .foregroundStyle(NL.textPrimary)
             .padding(.horizontal, 12)
-            .frame(height: 28)
-            .background(Capsule().fill(NL.accentSubtle))
+            .frame(height: 34)
+            .overlay { Capsule().strokeBorder(NL.borderHover, lineWidth: Stroke.line) }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -176,49 +175,11 @@ private struct DayChip: View {
     }
 }
 
-/// Фильтры капсулами; выбранный - тёмной капсулой, она переезжает.
+/// Фильтры - сегменты «Шёлка».
 private struct FilterChips: View {
     @Binding var selection: HistoryView.Filter
-    @Namespace private var thumb
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(HistoryView.Filter.allCases) { item in
-                Chip(title: item.title, selected: selection == item, namespace: thumb) {
-                    withMotion(Motion.position) { selection = item }
-                }
-            }
-        }
-    }
-
-    private struct Chip: View {
-        let title: String
-        let selected: Bool
-        let namespace: Namespace.ID
-        let action: () -> Void
-        @State private var hover = false
-
-        var body: some View {
-            Button(action: action) {
-                Text(title)
-                    .font(NLFont.ui(12.5, .medium))
-                    .foregroundStyle(selected ? NL.canvas : hover ? NL.textPrimary : NL.textSecondary)
-                    .padding(.horizontal, 12)
-                    .frame(height: 28)
-                    .background {
-                        if selected {
-                            Capsule().fill(NL.textPrimary)
-                                .matchedGeometryEffect(id: "chip", in: namespace)
-                        } else if hover {
-                            Capsule().fill(NL.hover)
-                        }
-                    }
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .onHover { hover = $0 }
-            .animation(Motion.fast, value: hover)
-            .accessibilityAddTraits(selected ? .isSelected : [])
-        }
+        SilkSegmented(items: HistoryView.Filter.allCases, selection: $selection) { $0.title }
     }
 }

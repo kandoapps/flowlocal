@@ -152,8 +152,8 @@ private struct Sidebar: View {
     }
 }
 
-/// Пункт сайдбара: значок и название. Выбранный - карточкой, которая
-/// переезжает под новый пункт.
+/// Пункт сайдбара: значок и название. Выбранный - плашкой surface-2,
+/// она переезжает под новый пункт.
 private struct NavItem: View {
     let tab: Tab
     let selected: Bool
@@ -168,25 +168,20 @@ private struct NavItem: View {
                     .font(.system(size: 13, weight: .medium))
                     .frame(width: 18)
                 Text(tab.title)
-                    .font(NLFont.ui(13.5, selected ? .semibold : .medium))
+                    .font(NLFont.ui(13.5, .medium))
                 Spacer(minLength: 0)
             }
             .foregroundStyle(selected || hover ? NL.textPrimary : NL.textSecondary)
             .padding(.horizontal, 10)
-            .frame(height: 34)
+            .frame(height: 32)
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(NL.surface)
-                        .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .strokeBorder(NL.border, lineWidth: 1)
-                        }
+                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                        .fill(NL.subtle)
                         .matchedGeometryEffect(id: "thumb", in: namespace)
                 } else if hover {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(NL.hover)
+                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                        .fill(NL.subtle)
                 }
             }
             .contentShape(Rectangle())
@@ -199,33 +194,39 @@ private struct NavItem: View {
     }
 }
 
-/// Неделя в сайдбаре: слова и сэкономленное время.
+/// Неделя в сайдбаре - единственная живая вещь окна: слова и сэкономленное
+/// время белым по кадру кобальтового шёлка.
 private struct WeekCard: View {
     @EnvironmentObject var state: AppState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 0) {
             Text("На этой неделе")
                 .nlType(.caption)
-                .foregroundStyle(NL.textTertiary)
-            Text(wordsLabel(state.wordsWeek))
-                .font(NLFont.ui(22, .bold))
-                .tracking(-0.4)
+            Text(grouped(state.wordsWeek))
+                .nlDisplay(22, .medium)
                 .monospacedDigit()
-                .foregroundStyle(NL.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .contentTransition(.numericText())
+                .padding(.top, 6)
+                .padding(.bottom, 4)
             Text(saved)
                 .nlType(.caption)
-                .foregroundStyle(NL.textTertiary)
+                .lineLimit(2)
         }
-        .padding(14)
-        .nlCard(padding: 0, radius: 12)
+        .foregroundStyle(Color.white)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { SilkFill() }
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .motion(Motion.slow, value: state.wordsWeek)
     }
 
     private var saved: String {
+        let words = plural(state.wordsWeek, "слово", "слова", "слов")
         let m = state.savedMinutes(days: 7)
-        return m > 0 ? "≈ \(grouped(m)) мин сэкономлено" : "Говорите — время начнёт копиться"
+        return m > 0 ? "\(words) · ≈ \(grouped(m)) мин сэкономлено" : "\(words) · время начнёт копиться"
     }
 }
 
@@ -292,16 +293,15 @@ private struct WhisperSwitch: View {
                 Spacer(minLength: 0)
                 Capsule()
                     .fill(state.whisperMode ? NL.accent : NL.borderStrong)
-                    .frame(width: 26, height: 15)
+                    .frame(width: 28, height: 16)
                     .overlay(alignment: state.whisperMode ? .trailing : .leading) {
-                        Circle().fill(.white).frame(width: 11, height: 11).padding(2)
-                            .shadow(color: .black.opacity(0.15), radius: 1, y: 0.5)
+                        Circle().fill(NL.textOnAccent).frame(width: 12, height: 12).padding(2)
                     }
             }
             .foregroundStyle(state.whisperMode ? NL.textPrimary : NL.textSecondary)
             .padding(.horizontal, 10)
             .frame(height: 32)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(hover ? NL.hover : .clear))
+            .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(hover ? NL.hover : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -324,7 +324,7 @@ private struct EditEntrySheet: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Исправить диктовку")
-                    .font(NLFont.ui(18, .semibold))
+                    .nlDisplay(18)
                     .foregroundStyle(NL.textPrimary)
                 Text(state.learnFromEdits
                      ? "Поправьте слова, которые модель написала неправильно, — в следующий раз они напишутся верно."
@@ -339,11 +339,7 @@ private struct EditEntrySheet: View {
                 .scrollContentBackground(.hidden)
                 .padding(10)
                 .frame(minHeight: 160)
-                .background(NL.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(NL.border, lineWidth: 1)
-                }
+                .background(NL.surface, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
             HStack {
                 Spacer()
                 Button("Отменить") { dismiss() }
@@ -357,8 +353,8 @@ private struct EditEntrySheet: View {
                 .buttonStyle(InkButtonStyle())
             }
         }
-        .padding(24)
-        .frame(width: 520)
+        .padding(28)
+        .frame(width: 540)
         .background(NL.canvas)
         .onAppear { text = entry.text }
     }
@@ -387,8 +383,8 @@ struct WindowDragArea: NSViewRepresentable {
 
 // MARK: - поиск
 
-/// Поле поиска: карточка 40pt, лупа, ⌘F справа; в фокусе - кольцо
-/// акцента. ⌘F забирает фокус, Esc очищает.
+/// Поле поиска «Шёлка»: мягкая surface; в фокусе - белый фон и кобальтовая
+/// линия 1.5. ⌘F забирает фокус, Esc очищает.
 struct SearchField: View {
     @Binding var text: String
     var focusRequest: Int
@@ -421,24 +417,19 @@ struct SearchField: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(NL.border, lineWidth: 1)
+                        Capsule(style: .continuous)
+                            .strokeBorder(NL.borderStrong, lineWidth: Stroke.line)
                     }
                     .transition(.opacity)
             }
         }
-        .padding(.horizontal, 14)
-        .frame(height: 40)
-        .background(NL.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 16)
+        .frame(height: 44)
+        .background(focused ? NL.canvas : NL.surface,
+                    in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(focused ? NL.borderFocus : NL.border, lineWidth: focused ? 1 : 0.5)
-        }
-        .background {
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .fill(NL.ringFocus)
-                .padding(-3)
-                .opacity(focused ? 1 : 0)
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                .strokeBorder(focused ? NL.borderFocus : .clear, lineWidth: Stroke.line)
         }
         .animation(Motion.base, value: focused)
         .animation(Motion.fast, value: text.isEmpty)
