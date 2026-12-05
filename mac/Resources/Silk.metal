@@ -14,7 +14,9 @@ static float silkHeight(float2 p, float t) {
 [[ stitchable ]] half4 silkMarble(float2 position, half4 color, float2 size, float t) {
     const float fold = 1.0;
     const float3 cBase = float3(0.0, 0.2, 0.902);     // кобальт #0033E6
-    const float3 cShadow = float3(0.0, 0.024, 0.102); // тень #00061A
+    // Тень светлее, чем у фона «Шёлка» (#00061A): в маленькой капсуле почти
+    // чёрные складки читались как дыры - капсула казалась прозрачной.
+    const float3 cShadow = float3(0.0, 0.06, 0.32);   // тень #000F52
     const float3 cLight = float3(0.616, 0.714, 1.0);  // блик #9DB6FF
     // Как gl_FragCoord: начало снизу, высота капсулы = 2 единицы.
     float2 p = float2(position.x, size.y - position.y) / size.y * 2.0 * fold;
@@ -29,5 +31,5 @@ static float silkHeight(float2 p, float t) {
     float an = pow(max(dot(normalize(L + V), n), 0.0), 6.0);
     float3 c = mix(cShadow, cBase * 1.05, clamp(df, 0.0, 1.0)) + cLight * sp * 0.75 + cBase * an * 0.25;
     c = pow(min(c, float3(1.0)), float3(0.9));
-    return half4(half3(c), 1.0) * color.a;
+    return half4(half3(c), 1.0);
 }

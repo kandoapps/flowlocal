@@ -180,7 +180,12 @@ struct PillCapsule<Content: View>: View {
             .fixedSize()
             .background(PillSilk(live: live).clipShape(Capsule(style: .continuous)))
             .overlay {
-                Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+                // Кромка: светлая сверху, как блик на ткани, и не пропадает
+                // снизу - на тёмном окне край капсулы иначе растворялся.
+                Capsule(style: .continuous).strokeBorder(
+                    LinearGradient(colors: [Color.white.opacity(0.55), Color.white.opacity(0.18)],
+                                   startPoint: .top, endPoint: .bottom),
+                    lineWidth: 1)
             }
             .shadow(color: .black.opacity(0.25), radius: 12, y: 5)
     }
@@ -199,9 +204,12 @@ private struct PillSilk: View {
     var body: some View {
         if let library = Self.library {
             TimelineView(.animation(paused: !live)) { context in
-                let t = Float(context.date.timeIntervalSince(Self.start))
+                // ×2.2 - ткань заметно течёт, но не мельтешит.
+                let t = Float(context.date.timeIntervalSince(Self.start) * 2.2)
                 GeometryReader { geo in
-                    Rectangle()
+                    // Сплошная заливка: у системного цвета текста в светлой
+                    // теме прозрачность 0.85 - капсула через неё просвечивала.
+                    Rectangle().fill(Color.black)
                         .colorEffect(library.silkMarble(.float2(geo.size), .float(t)))
                 }
             }

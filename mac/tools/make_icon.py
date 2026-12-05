@@ -1,4 +1,5 @@
-"""Иконка FlowLocal по сетке иконок macOS: «сквиркл» 824 из 1024 цвета
+"""Иконка FlowLocal по сетке иконок macOS. С 05.12 - silk_voice(): шёлк
+«Мрамор» и белые полоски голоса (стиль «Шёлк»). Ниже - прежняя, typing(): «сквиркл» 824 из 1024 цвета
 нейтрального графита (тёмная тема окна), на нём - две строки текста, который
 набирается: белые слова, последнее ещё проявляется зелёным, в конце -
 зелёный курсор с мягким свечением. Сказанное ложится туда, где курсор.
@@ -139,7 +140,61 @@ def typing():
     return img
 
 
-art = typing()
+def silk_height(px, py, t):
+    """Высота ткани узора «Мрамор» - тот же, что у капсулы (Resources/Silk.metal)."""
+    qx = px + 0.6 * np.sin(py * 1.3 + t * 0.2)
+    qy = py + 0.6 * np.cos(px * 1.1 - t * 0.17)
+    qx2 = qx + 0.4 * np.sin(qy * 2.3 - t * 0.13)
+    qy2 = qy + 0.4 * np.cos(qx * 2.0 - t * 0.11)
+    return np.sin(qx2 * 1.6 + qy2 * 0.8) * 0.5 + np.sin(qy2 * 2.4) * 0.2
+
+
+def silk_voice():
+    """Иконка 2 (05.12): плитка из шёлка «Мрамор» и белые полоски голоса -
+    как капсула во время диктовки."""
+    img = Img()
+    left, top, size = C - HALF, C - HALF, 2 * HALF
+    sh = sq(C, C + 18, HALF)
+    img.over((0, 0, 0), 0.40 * np.clip(1 - sh / 44, 0, 1) ** 2 * (sh > -1))
+    b = sq(C, C, HALF)
+    m = cover(b)
+    # Свет как у шейдера SilkBackground; начало координат снизу, высота = 2.
+    px = (x - left) / size * 2
+    py = (top + size - y) / size * 2
+    t, e = 9.5, 0.004
+    nx = silk_height(px - e, py, t) - silk_height(px + e, py, t)
+    ny = silk_height(px, py - e, t) - silk_height(px, py + e, t)
+    nz = np.full_like(nx, e * 3)
+    ln = np.sqrt(nx * nx + ny * ny + nz * nz)
+    nx, ny, nz = nx / ln, ny / ln, nz / ln
+    L = np.array([-0.6, 0.6, 0.6]); L = L / np.linalg.norm(L)
+    df = np.clip(nx * L[0] + ny * L[1] + nz * L[2], 0, 1)
+    dot_nl = nx * L[0] + ny * L[1] + nz * L[2]
+    rz = 2 * dot_nl * nz - L[2]               # reflect(-L, n).z
+    sp = np.clip(rz, 0, 1) ** 40
+    hv = L + np.array([0, 0, 1.0]); hv = hv / np.linalg.norm(hv)
+    an = np.clip(nx * hv[0] + ny * hv[1] + nz * hv[2], 0, 1) ** 6
+    base, shadow, light = H(0x0033E6), H(0x000F52), H(0x9DB6FF)  # тень - как у капсулы
+    col = shadow * (1 - df[..., None]) + base * 1.05 * df[..., None] \
+        + light * (sp * 0.75)[..., None] + base * (an * 0.25)[..., None]
+    col = np.clip(col, 0, 1) ** 0.9
+    img.over(col, m)
+    # Кромка: светлая сверху.
+    edge = np.clip(1 - np.abs(b + 2) / 2, 0, 1)
+    img.add((1, 1, 1), edge * np.clip((C - y) / HALF + 0.2, 0, 1) * 0.35, m)
+    # Полоски голоса: белые, с мягкой тенью под ними.
+    u = size / 100
+    bars = np.zeros_like(x)
+    for i, k in enumerate([0.3, 0.55, 0.85, 0.5, 1.0, 0.65, 0.4]):
+        hgt = (8 + k * 44) * u
+        cx = left + (23 + i * 8.6 + 2.5) * u
+        bars = np.maximum(bars, cover(rr(cx, C, 2.5 * u, hgt / 2, 2.5 * u)))
+    img.over((0, 0, 0.1), blur(bars, 18) * 0.35 * m)
+    img.over((1, 1, 1), bars * m)
+    return img
+
+
+art = silk_voice()
 img = np.concatenate([art.rgb * art.a[..., None], art.a[..., None]], axis=2)
 
 
