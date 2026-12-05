@@ -7,12 +7,12 @@
 #
 # Запуск (одной строкой, из Terminal.app - Command+Пробел, набрать Terminal):
 #
-#   curl -fsSL https://raw.githubusercontent.com/romankandeevy/flowlocal/main/mac/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/kandoapps/flowlocal/main/mac/install.sh | bash
 #
 set -euo pipefail
 
 DEST="$HOME/FlowLocal"
-REPO="https://github.com/romankandeevy/flowlocal.git"
+REPO="https://github.com/kandoapps/flowlocal.git"
 
 echo "== FlowLocal: установка =="
 

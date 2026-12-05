@@ -29,7 +29,7 @@ enum AppInfo {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     }
 
-    static let helpURL = URL(string: "https://github.com/romankandeevy/flowlocal/tree/main/mac#readme")!
+    static let helpURL = URL(string: "https://github.com/kandoapps/flowlocal/tree/main/mac#readme")!
 }
 
 // Главное окно - одно на всё: слева сайдбар с разделами, неделей и

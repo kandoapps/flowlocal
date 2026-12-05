@@ -5,7 +5,7 @@
 Локальная диктовка для macOS: бесплатная замена [Wispr Flow](https://wisprflow.ai)
 с открытым кодом. Звук и текст не покидают Мак — ни аккаунта, ни облака, ни подписки.
 
-**Сайт:** [romankandeevy.github.io/flowlocal](https://romankandeevy.github.io/flowlocal/)
+**Сайт:** [kandoapps.github.io/flowlocal](https://kandoapps.github.io/flowlocal/)
 
 - **Быстро.** Речь разбирается прямо пока вы говорите: после отпускания клавиши
   текст появляется за ~0,1 с, даже после минуты диктовки.
@@ -30,7 +30,7 @@
 
 ## Установка
 
-**[Скачать FlowLocal.dmg](https://github.com/romankandeevy/flowlocal/releases/latest)** —
+**[Скачать FlowLocal.dmg](https://github.com/kandoapps/flowlocal/releases/latest)** —
 один файл для Apple Silicon и Intel, macOS 14+. Откройте, перетащите FlowLocal в
 «Программы» и запустите. При первом запуске приложение само скачает Python и
 модели распознавания (~1 ГБ, один раз), дальше работает без интернета.
@@ -44,7 +44,7 @@ macOS скажет, что не может проверить разработч
 Homebrew сам):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/romankandeevy/flowlocal/main/mac/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/kandoapps/flowlocal/main/mac/install.sh | bash
 ```
 
 Из клона репозитория:
