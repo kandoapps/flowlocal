@@ -68,6 +68,11 @@ struct MainView: View {
             .background(NL.canvas)
         }
         .ignoresSafeArea(.container, edges: .top)
+        // Кромка окна: на тёмных обоях чёрное окно иначе сливается с фоном.
+        // Форма повторяет скругление самого окна.
+        .overlay {
+            WindowEdge()
+        }
         .frame(minWidth: 820, minHeight: 540)
         .background(NL.canvas)
         .tint(NL.accent)
@@ -357,6 +362,23 @@ private struct EditEntrySheet: View {
         .frame(width: 540)
         .background(NL.canvas)
         .onAppear { text = entry.text }
+    }
+}
+
+/// Линия по контуру окна. На macOS 26+ форма берётся у самого окна, раньше -
+/// скругление 10pt, как у окон Sonoma/Sequoia. Половина линии уходит за край.
+private struct WindowEdge: View {
+    var body: some View {
+        Group {
+            if #available(macOS 26.0, *) {
+                ConcentricRectangle().stroke(NL.windowEdge, lineWidth: 2)
+            } else {
+                RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(NL.windowEdge, lineWidth: 2)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

@@ -96,6 +96,8 @@ enum NL {
     static let borderDanger = danger
     static let ringFocus = textAccent
     static let sidebarBorder = sidebar
+    /// Кромка окна - видна и на тёмных обоях.
+    static let windowEdge = dynamic(hex(0xD7DEF2), hex(0x3A3A40))
 
     /// Клавиша в подсказке сочетания: плашка и её кромка.
     static let key = dynamic(hex(0xFFFFFF), hex(0x1B1B1E))
