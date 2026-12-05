@@ -189,6 +189,15 @@ mkdir -p "$APP/Contents/Resources/Fonts"
 cp Resources/Fonts/*.ttf Resources/Fonts/OFL*.txt "$APP/Contents/Resources/Fonts/"
 # Кадр шёлка (дизайн-система Silk) - фон главной карточки.
 cp Resources/Silk.jpg "$APP/Contents/Resources/Silk.jpg"
+# Живой шёлк капсулы (Resources/Silk.metal). Компилятор Metal есть в Xcode; без
+# него (или без скачанного Metal Toolchain) капсула берёт кадр Silk.jpg.
+if xcrun -sdk macosx metal -c Resources/Silk.metal -o "$HERE/build/Silk.air" 2>/dev/null &&
+   xcrun -sdk macosx metallib "$HERE/build/Silk.air" -o "$APP/Contents/Resources/Silk.metallib" 2>/dev/null; then
+    say "шёлк капсулы: Silk.metallib"
+else
+    say "шёлк капсулы: компилятора Metal нет - капсула на кадре Silk.jpg"
+fi
+rm -f "$HERE/build/Silk.air"
 # Иконка - Resources/AppIcon.icns (рисует tools/make_icon.py).
 if [ -f Resources/AppIcon.icns ]; then
     cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"

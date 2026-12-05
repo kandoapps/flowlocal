@@ -94,7 +94,7 @@ final class PillPanel: NSPanel {
     }
 }
 
-// Капсула - чёрная плашка, время записи слева и белые полоски; ни точки,
+// Капсула - живой шёлк («Мрамор»), время записи слева и белые полоски; ни точки,
 // ни слов, ни надписей. Не настраивается. Полоски - прежняя бегущая
 // волна (LiveWaveform): свежий звук справа, уходит влево; после записи
 // капсула гаснет. Появляется пружиной из чуть меньшего размера, гаснет
@@ -106,7 +106,7 @@ struct PillView: View {
     var body: some View {
         // Та же бегущая полоса, что и раньше: свежий звук справа, уходит
         // влево, тот же шаг и плавность - только белая на чёрном.
-        PillCapsule {
+        PillCapsule(live: visible && !reduceMotion) {
             HStack(spacing: 10) {
                 // Сколько уже диктуется - слева от полосок. Пока идёт
                 // распознавание - застывает на последнем значении.
@@ -167,8 +167,10 @@ enum Pill {
     static let secondary = Color.white.opacity(0.55)
 }
 
-/// Сама капсула: чёрная плашка с едва заметной кромкой и мягкой тенью.
+/// Сама капсула: шёлк с едва заметной кромкой и мягкой тенью.
 struct PillCapsule<Content: View>: View {
+    /// Ткань переливается только пока капсулу видно: скрытая не тратит кадры.
+    var live = true
     @ViewBuilder var content: () -> Content
 
     var body: some View {
@@ -176,10 +178,36 @@ struct PillCapsule<Content: View>: View {
             .padding(.horizontal, 16)
             .frame(height: 36)
             .fixedSize()
-            .background(Capsule(style: .continuous).fill(Color.black))
+            .background(PillSilk(live: live).clipShape(Capsule(style: .continuous)))
             .overlay {
                 Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
             }
             .shadow(color: .black.opacity(0.25), radius: 12, y: 5)
+    }
+}
+
+/// Фон капсулы - шейдер Silk.metal (узор «Мрамор»): ткань медленно течёт,
+/// пока идёт запись. Нет Silk.metallib (собирали без Metal) - кадр Silk.jpg.
+private struct PillSilk: View {
+    var live: Bool
+    /// С этой секунды начинается узор - как в макете: красивый кадр с первого показа.
+    private static let start = Date().addingTimeInterval(-8)
+    private static let library: ShaderLibrary? = Bundle.main
+        .url(forResource: "Silk", withExtension: "metallib")
+        .map { ShaderLibrary(url: $0) }
+
+    var body: some View {
+        if let library = Self.library {
+            TimelineView(.animation(paused: !live)) { context in
+                let t = Float(context.date.timeIntervalSince(Self.start))
+                GeometryReader { geo in
+                    Rectangle()
+                        .colorEffect(library.silkMarble(.float2(geo.size), .float(t)))
+                }
+            }
+            .accessibilityHidden(true)
+        } else {
+            SilkFill()
+        }
     }
 }
