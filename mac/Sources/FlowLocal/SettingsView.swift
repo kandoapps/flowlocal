@@ -404,19 +404,18 @@ private struct CapsulePreview: View {
             .padding(.top, 40)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-            if state.showPill {
-                PillCapsule {
-                    HStack(spacing: 10) {
-                        Text("0:07")
-                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(Pill.text)
-                        DemoBars(animated: !reduceMotion)
-                    }
+            // Появляется и уходит так же, как настоящая капсула (PillPresence).
+            PillPresence(visible: state.showPill) {
+                HStack(spacing: 10) {
+                    Text("0:07")
+                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Pill.text)
+                    DemoBars(animated: !reduceMotion)
                 }
-                .padding(.vertical, top ? 30 : 16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: top ? .top : .bottom)
-                .transition(.opacity.combined(with: .scale(scale: 0.9)))
-            } else {
+            }
+            .padding(.vertical, top ? 30 : 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: top ? .top : .bottom)
+            if !state.showPill {
                 Text("Капсула выключена")
                     .font(NLFont.ui(13))
                     .foregroundStyle(NL.textTertiary)
