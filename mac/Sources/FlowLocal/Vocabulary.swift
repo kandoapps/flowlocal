@@ -15,6 +15,14 @@ import Foundation
 // замены одного-трёх слов, похожих на исходные; переписанный абзац -
 // не исправление, а новый текст.
 
+/// Уверенность распознавания одного слова: 0 - совсем не уверен, -1 - очень
+/// плохо. Приходит из бэкенда (logprobs модели) и нужна словарю, чтобы не
+/// «исправлять» слова, которые модель расслышала уверенно.
+struct WordConfidence {
+    let word: String
+    let value: Double
+}
+
 enum Vocabulary {
     // MARK: - звучание
 
@@ -127,11 +135,38 @@ enum Vocabulary {
 
     /// Термины словаря - на место похожих слов. Окно в одно-три слова: «гит
     /// хаб» тоже GitHub.
-    static func apply(_ text: String, terms: [String]) -> String {
+    ///
+    /// conf - уверенность модели по словам. Уверенное слово не трогаем, даже
+    /// если оно звучит похоже: модель расслышала его сама, а словарь может
+    /// ошибиться. Без conf (старый бэкенд, режим кода) работает как раньше.
+    static func apply(_ text: String, terms: [String], conf: [WordConfidence] = []) -> String {
         let terms = terms.map { $0.trimmingCharacters(in: .whitespaces) }.filter { key($0).count >= 2 }
         guard !terms.isEmpty, !text.isEmpty else { return text }
         let ws = words(text)
         guard !ws.isEmpty else { return text }
+        // Слово чистка могла убрать - поэтому идём по порядку с небольшим
+        // запасом, а не по индексам: «ну, гитхаб» → «гитхаб».
+        var strength: [Int: Double] = [:]
+        if !conf.isEmpty {
+            var ci = 0
+            for (i, w) in ws.enumerated() {
+                let want = normalized(w.text)
+                var j = ci
+                while j < conf.count && j < ci + 6 {
+                    if conf[j].word == want {
+                        strength[i] = conf[j].value
+                        ci = j + 1
+                        break
+                    }
+                    j += 1
+                }
+            }
+        }
+        func confidence(_ i: Int, _ n: Int) -> Double? {
+            let values = (i..<(i + n)).compactMap { strength[$0] }
+            guard !values.isEmpty else { return nil }
+            return values.reduce(0, +) / Double(values.count)
+        }
         var replacements: [(Range<String.Index>, String)] = []
         var i = 0
         while i < ws.count {
@@ -155,6 +190,8 @@ enum Vocabulary {
                     let score = 1 - Double(distance(pk, tk)) / Double(longest)
                     // Короткое слово с другой первой буквой - другое слово: «Маша» не «Саша».
                     if min(pk.count, tk.count) < 7, pk.first != tk.first { continue }
+                    // Модель уверена, а похожесть не абсолютная - не трогаем.
+                    if let p = confidence(i, n), p > -0.20, score < 0.90 { continue }
                     if score >= threshold(min(pk.count, tk.count)), score > (best?.score ?? 0) {
                         best = (n, term, score)
                     }
@@ -172,6 +209,16 @@ enum Vocabulary {
         var out = text
         for (range, term) in replacements.reversed() {
             out.replaceSubrange(range, with: term)
+        }
+        return out
+    }
+
+    /// Слово в том же виде, в каком его присылает бэкенд: без знаков, нижним
+    /// регистром, ё как е.
+    private static func normalized(_ word: String) -> String {
+        var out = ""
+        for ch in word.lowercased() where ch.isLetter || ch.isNumber {
+            out.append(ch == "ё" ? "е" : ch)
         }
         return out
     }

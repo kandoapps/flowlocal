@@ -430,7 +430,7 @@ final class Controller {
             guard let self else { return }
             var entry = draft
             if case let .success(r) = result {
-                self.apply(r.text, to: &entry)
+                self.apply(r.text, to: &entry, conf: r.conf)
                 entry.lang = r.lang
             }
             entry.words = Entry.count(entry.text)
@@ -471,7 +471,7 @@ final class Controller {
         Log.write(String(format: "диктовка: звук=%.1fс на_ходу=%.1fс хвост=%.1fс заранее=%@ | ожидание=%.2fс язык=%@",
                          draft.seconds, r.streamedSec, r.tailSec, r.specHit ? "да" : "нет", r.wait, r.lang))
         var entry = draft
-        apply(r.text, to: &entry)
+        apply(r.text, to: &entry, conf: r.conf)
         entry.lang = r.lang
         let text = entry.text
         LiveWords.shared.update(final: text, interim: "")
@@ -540,7 +540,7 @@ final class Controller {
                         return
                     }
                     var e = entry
-                    self.apply(r.text, to: &e)
+                    self.apply(r.text, to: &e, conf: r.conf)
                     // Пусто - текст не затираем: в записи просто тишина.
                     guard !e.text.isEmpty else {
                         // Нераспознанная и снова пусто - в ней тишина: из
@@ -588,9 +588,10 @@ final class Controller {
 
     /// Распознанный текст - в диктовку: чистка по настройкам, исходный
     /// сохраняется, только если чистка что-то поменяла.
-    private func apply(_ recognized: String, to entry: inout Entry) {
+    private func apply(_ recognized: String, to entry: inout Entry,
+                       conf: [WordConfidence] = []) {
         let raw = recognized.trimmingCharacters(in: .whitespacesAndNewlines)
-        let clean = state.process(raw, style: state.style(for: entry.appID))
+        let clean = state.process(raw, style: state.style(for: entry.appID), conf: conf)
         entry.text = clean
         entry.raw = clean == raw ? nil : raw
         entry.words = Entry.count(clean)

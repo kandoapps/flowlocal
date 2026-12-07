@@ -23,6 +23,7 @@ final class Backend {
         let streamedSec: Double  // разобрано на ходу
         let tailSec: Double      // осталось на после отпускания
         let specHit: Bool        // хвост разобран заранее, пока человек молчал
+        let conf: [WordConfidence]  // уверенность по словам - для словаря
     }
 
     typealias Completion = (Swift.Result<Result, Error>) -> Void
@@ -265,9 +266,22 @@ final class Backend {
                     audioSec: obj["audio_sec"] as? Double ?? 0,
                     streamedSec: obj["streamed_sec"] as? Double ?? 0,
                     tailSec: obj["tail_sec"] as? Double ?? 0,
-                    specHit: obj["spec_hit"] as? Bool ?? false))
+                    specHit: obj["spec_hit"] as? Bool ?? false,
+                    conf: Self.parseConf(obj["conf"])))
             }
             DispatchQueue.main.async { cb(result) }
+        }
+    }
+
+    /// Уверенность по словам из ответа бэкенда: [[слово, logprob], ...].
+    /// Нет поля или формат другой - пусто, словарь работает как раньше.
+    private static func parseConf(_ raw: Any?) -> [WordConfidence] {
+        guard let list = raw as? [Any] else { return [] }
+        return list.compactMap { item in
+            guard let pair = item as? [Any], pair.count >= 2,
+                  let word = pair[0] as? String,
+                  let value = pair[1] as? Double else { return nil }
+            return WordConfidence(word: word, value: value)
         }
     }
 

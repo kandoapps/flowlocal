@@ -114,6 +114,15 @@ TICK = 0.2
 INTERIM_MIN_SEC = 0.4
 INTERIM_STEP_SEC = 0.35
 INTERIM_COST_RATIO = 0.6
+# VAD (Silero): настоящая речь/тишина вместо порога громкости. Порог путает
+# вдох и тихое слово с паузой, а VAD - нет.
+VAD_MIN_SPEECH_MS = 200
+VAD_MIN_SILENCE_MS = 250
+VAD_SPEECH_PAD_MS = 100
+VAD_TRAILING_SEC = 0.3       # столько тишины в конце - «договорил»
+
+# Загружается один раз в Engine; None - модель не встала, работаем по энергии.
+VAD = None
 
 _out_lock = threading.Lock()
 _proto = sys.stdout
@@ -277,6 +286,52 @@ def load(name: str):
     return model
 
 
+def load_vad():
+    """Silero VAD - крошечная модель (2 МБ), но заметно точнее энергии.
+
+    Папку, как и у распознавания, сносим только если файла не хватает:
+    оборванная скачка лечится, а любая другая ошибка - нет.
+    """
+    import onnx_asr
+    try:
+        from onnx_asr.utils import ModelFileNotFoundError
+    except ImportError:  # другая версия onnx-asr
+        ModelFileNotFoundError = FileNotFoundError
+
+    d = os.path.join(MODELS_DIR, "silero-vad")
+    kw = dict(path=d, providers=["CPUExecutionProvider"], sess_options=_session_options())
+    t0 = time.time()
+    try:
+        vad = onnx_asr.load_vad("silero", **kw)
+    except (ModelFileNotFoundError, FileNotFoundError) as e:
+        if not os.path.isdir(d):
+            raise
+        log(f"silero-vad: {e} - папка неполная, качаю заново")
+        shutil.rmtree(d, ignore_errors=True)
+        vad = onnx_asr.load_vad("silero", **kw)
+    log(f"silero-vad загружена за {time.time() - t0:.1f} с")
+    return vad
+
+
+def speech_segments(audio: np.ndarray) -> list[tuple[int, int]] | None:
+    """Куски, где VAD слышит речь: [(начало, конец), ...] в сэмплах.
+
+    None - VAD нет или он не осилил кусок: вызывающий откатывается на энергию.
+    """
+    if VAD is None or audio.size < WIN:
+        return None
+    try:
+        got = VAD.segment_batch(
+            audio[None, :], np.array([audio.size], dtype=np.int64), SR,
+            min_speech_duration_ms=VAD_MIN_SPEECH_MS,
+            min_silence_duration_ms=VAD_MIN_SILENCE_MS,
+            speech_pad_ms=VAD_SPEECH_PAD_MS)
+        return list(next(got))
+    except Exception as e:  # noqa: BLE001 - VAD не должен ронять распознавание
+        log(f"VAD: {type(e).__name__}: {e}")
+        return None
+
+
 def window_power(audio: np.ndarray) -> np.ndarray:
     n = audio.size // WIN
     if n == 0:
@@ -298,6 +353,54 @@ def cut_points(audio: np.ndarray) -> list[int]:
         points.append(cut)
         pos = cut
     return points
+
+
+_SPACE_PATTERN = re.compile(r"\A\s|\s\B|(\s)\b")
+_LETTERS = re.compile(r"[^A-Za-zА-Яа-яЁё0-9]")
+
+
+def tokens_text(tokens) -> str:
+    """Токены модели - в текст. Тот же разбор пробелов, что в onnx-asr."""
+    return _SPACE_PATTERN.sub(lambda x: " " if x.group(1) else "", "".join(tokens)).strip()
+
+
+def tokens_conf(tokens, logprobs) -> list[list]:
+    """Уверенность по словам: [слово без знаков и в нижнем регистре, средний logprob].
+
+    Знаки из слова выкидываем - приложение ищет в словаре живые слова. Среднее,
+    а не минимум: одна неуверенная буква не делает слово чужим.
+    """
+    out: list[list] = []
+    word = ""
+    probs: list[float] = []
+    for tok, lp in zip(tokens, logprobs):
+        if tok.startswith(" ") or not word:
+            if word:
+                out.append([word, float(np.mean(probs)) if probs else 0.0])
+            word, probs = tok, []
+        else:
+            word += tok
+        if _LETTERS.sub("", tok):
+            probs.append(float(lp))
+    if word:
+        out.append([word, float(np.mean(probs)) if probs else 0.0])
+    clean = [[_LETTERS.sub("", w).lower().replace("ё", "е"), p] for w, p in out]
+    return [c for c in clean if c[0]]
+
+
+def recognize_ctx(model, audio: np.ndarray, want_conf: bool = True) -> tuple[str, list[list]]:
+    """Кусок в текст и уверенность по словам.
+
+    Без уверенности идём быстрым путём без временных меток: она нужна только
+    финальному тексту, чтобы словарь не трогал уверенно распознанные слова.
+    """
+    if audio.size < SR // 20:
+        return "", []
+    if not want_conf:
+        return recognize(model, audio), []
+    res = model.with_timestamps().recognize(audio, sample_rate=SR)
+    tokens = res.tokens or []
+    return tokens_text(tokens), tokens_conf(tokens, res.logprobs or [])
 
 
 def recognize(model, audio: np.ndarray) -> str:
@@ -334,10 +437,45 @@ def find_pause(audio: np.ndarray, allow_short: bool) -> tuple[int, float] | None
     конец. Длинная пауза (от 0.6 с) - граница фразы, и e2e-точка на стыке там
     к месту. Паузу в 200 мс берём, только если allow_short: это может быть
     вдох посреди фразы, и точка на таком стыке была бы лишней.
+
+    С VAD пауза - это промежуток между кусками речи, а не «окно тише
+    среднего»: вдох и тихое слово больше не режут фразу.
     """
     usable = audio.size - int(KEEP_TAIL_SEC * SR)
     if usable < WIN * 3:
         return None
+    segs = speech_segments(audio)
+    if segs is not None:
+        return _pause_between(segs, usable, allow_short)
+    return _pause_by_power(audio, usable, allow_short)
+
+
+def _pause_between(segs: list[tuple[int, int]], usable: int,
+                   allow_short: bool) -> tuple[int, float] | None:
+    """Самая поздняя пауза между кусками речи (VAD)."""
+    long_gap = LONG_PAUSE_WINS * WIN / SR
+    short = None
+    for i in range(len(segs) - 1, 0, -1):
+        end, start = segs[i - 1][1], segs[i][0]
+        if end > usable:
+            continue
+        gap = (start - end) / SR
+        if gap <= 0:
+            continue
+        cut = min(end + int(0.15 * SR), usable)
+        # Пауза у самого начала даёт огрызок в полсекунды. Ждём следующей.
+        if cut < MIN_PIECE_SEC * SR:
+            break
+        if gap >= long_gap:
+            return cut, gap
+        if short is None:
+            short = (cut, gap)
+    return short if allow_short else None
+
+
+def _pause_by_power(audio: np.ndarray, usable: int,
+                    allow_short: bool) -> tuple[int, float] | None:
+    """Запасной путь без VAD - прежний порог по громкости."""
     power = window_power(audio[:usable])
     loud = float(power.mean()) if power.size else 0.0
     if loud <= 0:
@@ -383,6 +521,11 @@ def trailing_silence(audio: np.ndarray) -> bool:
     need = int(SPEC_SILENCE_SEC * SR)
     if audio.size < need + WIN * 3:
         return False
+    segs = speech_segments(audio)
+    if segs is not None:
+        if not segs:
+            return True
+        return audio.size - segs[-1][1] >= max(need, int(VAD_TRAILING_SEC * SR))
     power = window_power(audio)
     loud = float(power.mean())
     if loud <= 0:
@@ -396,6 +539,9 @@ def is_quiet(audio: np.ndarray, loud: float) -> bool:
     точного совпадения позиции (как в old/) значило почти никогда не попадать."""
     if audio.size < WIN:
         return True
+    segs = speech_segments(audio)
+    if segs is not None:
+        return not segs or audio.size - segs[-1][1] >= int(VAD_TRAILING_SEC * SR)
     power = window_power(audio)
     return bool(power.max() < max(loud, 1e-6) * QUIET_RATIO)
 
@@ -414,9 +560,9 @@ class Session:
         self.size = 0
         self.consumed = 0
         self.streamed = 0
-        self.parts: list[tuple[str, str, float]] = []  # текст, язык, пауза после
+        self.parts: list[tuple[str, str, float, list[list]]] = []  # текст, язык, пауза, уверенность
         self.tried_at = 0
-        self.spec: tuple[int, str, str, float] | None = None
+        self.spec: tuple[int, str, str, float, list[list]] | None = None
         self.spec_at = 0
         self.interim = ""
         self.interim_at = 0
@@ -454,6 +600,16 @@ class Engine:
         except Exception as e:  # noqa: BLE001
             emit({"event": "error", "message": f"Русская модель не загрузилась: {e}"})
             return False
+
+    def load_vad_model(self) -> None:
+        global VAD
+        if os.environ.get("FLOWLOCAL_VAD", "1") in ("0", "false", "no"):
+            log("silero-vad выключена (FLOWLOCAL_VAD), паузы по громкости")
+            return
+        try:
+            VAD = load_vad()
+        except Exception as e:  # noqa: BLE001 - без VAD работаем по энергии
+            log(f"silero-vad не загрузилась ({type(e).__name__}: {e}), паузы по громкости")
 
     def load_en_async(self) -> None:
         def run() -> None:
@@ -503,11 +659,16 @@ class Engine:
 
     # --- рабочий поток: единственный, кто трогает модели
 
-    def rec_piece(self, audio: np.ndarray, lang: str) -> tuple[str, str]:
+    def rec_piece(self, audio: np.ndarray, lang: str,
+                  want_conf: bool = True) -> tuple[str, str, list[list]]:
         """Кусок: GigaAM, и если похоже на английский - Parakeet. Parakeet не
-        ждём: пока грузится, лучше русский текст сейчас, чем очередь на минуту."""
+        ждём: пока грузится, лучше русский текст сейчас, чем очередь на минуту.
+
+        want_conf - вернуть уверенность по словам (нужна для словаря).
+        """
         if lang == "en" and self.en is not None:
-            return recognize(self.en, audio), "en"
+            text, conf = recognize_ctx(self.en, audio, want_conf)
+            return text, "en", conf
         if lang == "code" and self.en is not None:
             # Код диктуют вперемешку: русское - от GigaAM, английское - от
             # Parakeet, по словам и по времени (codemerge.py). Две модели на
@@ -515,15 +676,15 @@ class Engine:
             ru = recognize_words(self.ru, audio)
             en = recognize_words(self.en, audio)
             text = codemerge.merge(ru, en)
-            return text, codemerge.lang_of(text)
-        text = recognize(self.ru, audio)
+            return text, codemerge.lang_of(text), []
+        text, conf = recognize_ctx(self.ru, audio, want_conf)
         if lang == "auto" and self.en is not None and is_english(text):
-            en_text = recognize(self.en, audio)
+            en_text, en_conf = recognize_ctx(self.en, audio, want_conf)
             if en_text:
-                return en_text, "en"
-        return text, "ru"
+                return en_text, "en", en_conf
+        return text, "ru", conf
 
-    def segmented(self, audio: np.ndarray, lang: str) -> tuple[str, str]:
+    def segmented(self, audio: np.ndarray, lang: str) -> tuple[str, str, list[list]]:
         """Целиком, но теми же кусками, что и на ходу: не длиннее MAX_FEED_SEC,
         рез по самой поздней паузе, язык - по каждому куску.
 
@@ -534,20 +695,21 @@ class Engine:
         """
         limit = int(MAX_FEED_SEC * SR)
         keep = int(KEEP_TAIL_SEC * SR)
-        parts: list[tuple[str, str, float]] = []
+        parts: list[tuple[str, str, float, list[list]]] = []
         pos = 0
         while audio.size - pos > limit:
             found = find_pause(audio[pos:pos + limit + keep], True)
             cut = found[0] if found is not None else quietest(audio[pos:pos + limit])
             cut = max(cut, WIN)
-            text, got = self.rec_piece(audio[pos:pos + cut], lang)
+            text, got, conf = self.rec_piece(audio[pos:pos + cut], lang, True)
             if text:
-                parts.append((text, got, found[1] if found is not None else 0.0))
+                parts.append((text, got, found[1] if found is not None else 0.0, conf))
             pos += cut
-        text, got = self.rec_piece(audio[pos:], lang)
+        text, got, conf = self.rec_piece(audio[pos:], lang, True)
         if text:
-            parts.append((text, got, 0.0))
-        return join_parts((t, g) for t, _, g in parts), majority(parts)
+            parts.append((text, got, 0.0, conf))
+        return (join_parts((t, g) for t, _, g, _ in parts), majority(parts),
+                [c for *_, conf in parts for c in conf])
 
     def _has_work(self) -> bool:
         s = self.session
@@ -605,7 +767,7 @@ class Engine:
             if cut is not None and cut < MIN_PIECE_SEC * SR:
                 cut = None
             if cut is not None and cut > 0:
-                text, lang = self.rec_piece(audio[:cut], s.lang)
+                text, lang, conf = self.rec_piece(audio[:cut], s.lang, True)
                 with self.cond:
                     if s is not self.session or s.cancelled:
                         return
@@ -615,8 +777,8 @@ class Engine:
                     s.interim = ""
                     s.interim_at = 0
                     if text:
-                        s.parts.append((text, lang, pause))
-                    joined = join_parts((t, g) for t, _, g in s.parts)
+                        s.parts.append((text, lang, pause, conf))
+                    joined = join_parts((t, g) for t, _, g, _ in s.parts)
                 log(f"на ходу: {cut / SR:.1f} с (пауза {pause:.1f} с, {lang}), "
                     f"осталось {(total - start - cut) / SR:.1f} с")
                 # Уже разобранное - окну: расшифровка в ходе речи и счёт слов.
@@ -629,15 +791,15 @@ class Engine:
                 and total - s.spec_at >= SPEC_MIN_GAP_SEC * SR
                 and trailing_silence(audio)):
             s.spec_at = total
-            text, lang = self.rec_piece(audio, s.lang)
+            text, lang, conf = self.rec_piece(audio, s.lang, True)
             power = window_power(audio)
             loud = float(power.mean()) if power.size else 0.0
             with self.cond:
                 if s is self.session and not s.cancelled and s.consumed == start:
-                    s.spec = (total, text, lang, loud)
+                    s.spec = (total, text, lang, loud, conf)
                     s.interim = text
                     s.interim_at = total
-                    joined = join_parts((t, g) for t, _, g in s.parts)
+                    joined = join_parts((t, g) for t, _, g, _ in s.parts)
                 else:
                     return
             self._emit_partial(s, joined, text)
@@ -657,7 +819,7 @@ class Engine:
                 s.interim = text
                 s.interim_at = total
                 s.interim_next = time.time() + cost * INTERIM_COST_RATIO
-                joined = join_parts((t, g) for t, _, g in s.parts)
+                joined = join_parts((t, g) for t, _, g, _ in s.parts)
             self._emit_partial(s, joined, text)
 
     def _emit_partial(self, s: Session, final: str, interim: str) -> None:
@@ -679,19 +841,20 @@ class Engine:
         if spec is not None and spec[0] <= total and is_quiet(after_spec, spec[3]):
             spec_hit = True
             if spec[1]:
-                parts.append((spec[1], spec[2], 0.0))
+                parts.append((spec[1], spec[2], 0.0, spec[4]))
         elif tail.size >= SR // 20:
-            text, lang = self.rec_piece(tail, s.lang)
+            text, lang, conf = self.rec_piece(tail, s.lang, True)
             # Хвост из пары слов определителю не судим (меньше трёх слов) -
             # берём язык большинства уже разобранного.
             if (lang == "ru" and s.lang == "auto" and self.en is not None
                     and 0 < len(text.split()) < 3 and parts and majority(parts) == "en"):
-                en_text = recognize(self.en, tail)
+                en_text, en_conf = recognize_ctx(self.en, tail, True)
                 if en_text:
-                    text, lang = en_text, "en"
+                    text, lang, conf = en_text, "en", en_conf
             if text:
-                parts.append((text, lang, 0.0))
-        emit({"id": s.id, "text": join_parts((t, g) for t, _, g in parts),
+                parts.append((text, lang, 0.0, conf))
+        emit({"id": s.id, "text": join_parts((t, g) for t, _, g, _ in parts),
+              "conf": [c for *_, conf in parts for c in conf],
               "lang": majority(parts), "sec": round(time.time() - s.finish_t0, 3),
               "audio_sec": round(total / SR, 2), "streamed_sec": round(s.streamed / SR, 2),
               "tail_sec": 0.0 if spec_hit else round((total - start) / SR, 2),
@@ -702,8 +865,8 @@ class Engine:
 
     def _transcribe(self, job) -> None:
         sid, audio, lang, t0 = job
-        text, got = self.segmented(audio, lang)
-        emit({"id": sid, "text": text, "lang": got, "sec": round(time.time() - t0, 3),
+        text, got, conf = self.segmented(audio, lang)
+        emit({"id": sid, "text": text, "conf": conf, "lang": got, "sec": round(time.time() - t0, 3),
               "audio_sec": round(audio.size / SR, 2), "streamed_sec": 0.0,
               "tail_sec": round(audio.size / SR, 2), "spec_hit": False, "parts": 1})
 
@@ -731,6 +894,7 @@ def serve() -> None:
     eng = Engine()
     if not eng.load_ru():
         return
+    eng.load_vad_model()
     eng.load_en_async()
     threading.Thread(target=eng.worker, daemon=True).start()
     stdin = sys.stdin.buffer
@@ -793,11 +957,12 @@ def main() -> None:
         eng = Engine()
         eng.ru = load(RU_MODEL)
         eng.en = load(EN_MODEL)
+        eng.load_vad_model()
         audio = read_wav(sys.argv[2])
         if sys.argv[1] == "--file":
             t0 = time.time()
-            text, lang = eng.segmented(audio, lang)
-            print(json.dumps({"text": text, "lang": lang, "sec": round(time.time() - t0, 3),
+            text, lang, conf = eng.segmented(audio, lang)
+            print(json.dumps({"text": text, "conf": conf, "lang": lang, "sec": round(time.time() - t0, 3),
                               "audio_sec": round(audio.size / SR, 2)}, ensure_ascii=False))
             return
         # Как при диктовке: порции по 0.25 с в реальном времени, потом finish.
