@@ -281,16 +281,26 @@ private struct PillSilk: View {
         .url(forResource: "Silk", withExtension: "metallib")
         .map { ShaderLibrary(url: $0) }
 
+    /// Фазу считаем в Double и сворачиваем по модулю 2π: иначе через несколько
+    /// часов работы Float в шейдере перестаёт различать соседние пиксели и
+    /// шёлк распадается на полосы и квадраты.
+    private static func phase(_ value: Double) -> Float {
+        Float(value.truncatingRemainder(dividingBy: 2 * .pi))
+    }
+
     var body: some View {
         if let library = Self.library {
             TimelineView(.animation(paused: !live)) { context in
                 // ×2.2 - ткань заметно течёт, но не мельтешит.
-                let t = Float(context.date.timeIntervalSince(Self.start) * 2.2)
+                let t = context.date.timeIntervalSince(Self.start) * 2.2
+                let phase = SIMD4<Float>(Self.phase(t * 0.20), Self.phase(t * 0.17),
+                                         Self.phase(t * 0.13), Self.phase(t * 0.11))
                 GeometryReader { geo in
                     // Сплошная заливка: у системного цвета текста в светлой
                     // теме прозрачность 0.85 - капсула через неё просвечивала.
                     Rectangle().fill(Color.black)
-                        .colorEffect(library.silkMarble(.float2(geo.size), .float(t)))
+                        .colorEffect(library.silkMarble(.float2(geo.size),
+                                                        .float4(phase.x, phase.y, phase.z, phase.w)))
                 }
             }
             .accessibilityHidden(true)
