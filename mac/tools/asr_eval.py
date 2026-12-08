@@ -12,6 +12,15 @@
     mac/tools/asr_eval.py --vad both          # с VAD и без, с разницей
     mac/tools/asr_eval.py --show 5            # показать пять худших
 
+    mac/tools/asr_eval.py --save-baseline     # запомнить текущий результат
+    mac/tools/asr_eval.py --check             # сверить с эталоном, код 1 при регрессе
+
+Эталон хранит не только средние, но и номера записей: проверка гоняет ровно
+тот же набор (пока у него цел звук), а не «последние 20» — иначе каждая новая
+диктовка меняла бы корпус и сравнение теряло смысл. Допуски: WER +0,005,
+CER +0,003, RTF +15 %. Эталон — `eval-baseline.json` в папке данных FlowLocal,
+рядом с записями.
+
 Печатает WER (по словам), CER (по символам), время распознавания и RTF
 (секунды работы на секунду звука). Запускать питоном окружения FlowLocal:
 
@@ -33,6 +42,9 @@ DEFAULT_SERVER = os.path.join(REPO, "mac", "backend", "server.py")
 SUPPORT = os.environ.get(
     "FLOWLOCAL_SUPPORT_DIR",
     os.path.expanduser("~/Library/Application Support/FlowLocal"))
+# Эталон лежит рядом с записями, а не в репозитории: он ссылается на их номера
+# и без них бесполезен.
+DEFAULT_BASELINE = os.path.join(SUPPORT, "eval-baseline.json")
 
 
 def norm_words(text: str) -> list[str]:
@@ -69,7 +81,8 @@ def cer(ref: str, hyp: str) -> float:
     return edit_distance(list(r), list(norm_chars(hyp))) / len(r) if r else 0.0
 
 
-def load_rows(limit: int, min_sec: float, max_sec: float) -> list[dict]:
+def load_rows(limit: int, min_sec: float, max_sec: float,
+              ids: "list[str] | None" = None) -> list[dict]:
     path = os.path.join(SUPPORT, "history.json")
     if not os.path.exists(path):
         raise SystemExit(f"нет истории: {path}")
@@ -77,8 +90,18 @@ def load_rows(limit: int, min_sec: float, max_sec: float) -> list[dict]:
         rows = json.load(f)
     rows = [e for e in rows
             if e.get("audio") and e.get("text") and not e.get("failed")
-            and min_sec <= e.get("seconds", 0) <= max_sec
             and os.path.exists(os.path.join(SUPPORT, "Recordings", e["audio"]))]
+    # Эталон задаёт корпус сам: порядок и состав записей фиксированы, иначе
+    # каждая новая диктовка сдвигала бы «последние 20» и сравнение ломалось.
+    if ids is not None:
+        by_id = {e["id"]: e for e in rows}
+        missing = [i for i in ids if i not in by_id]
+        if missing:
+            raise SystemExit(
+                f"в истории нет {len(missing)} записей из эталона — звук удалён "
+                "или запись стёрта; эталон устарел, снимите новый: --save-baseline")
+        return [by_id[i] for i in ids]
+    rows = [e for e in rows if min_sec <= e.get("seconds", 0) <= max_sec]
     rows.sort(key=lambda e: e.get("date") or "")
     return rows[-limit:]
 
@@ -112,6 +135,7 @@ def evaluate(server: str, py: str, rows: list[dict], lang: str, vad: bool) -> li
         got = run_one(server, py, wav, lang, vad)
         out.append({
             "id": e["id"],
+            "audio": os.path.basename(wav),
             "sec": audio_sec(wav),
             "wait": got.get("sec", 0.0),
             "wall": got["wall"],
@@ -145,6 +169,76 @@ def report(items: list[dict], title: str, show: int) -> dict:
     return summary
 
 
+def write_baseline(path: str, summary: dict, items: list[dict],
+                   args: argparse.Namespace, vad: bool) -> None:
+    data = {
+        "version": 1,
+        "created": time.strftime("%Y-%m-%d"),
+        "settings": {
+            "lang": args.lang,
+            "vad": "on" if vad else "off",
+            "limit": args.limit,
+            "min_sec": args.min_sec,
+            "max_sec": args.max_sec,
+        },
+        "summary": {k: round(summary[k], 4)
+                    for k in ("n", "wer", "cer", "wait", "rtf")},
+        "items": [{
+            "id": i["id"],
+            "audio": i["audio"],
+            "sec": round(i["sec"], 2),
+            "wer": round(i["wer"], 4),
+            "cer": round(i["cer"], 4),
+            "wait": round(i["wait"], 3),
+        } for i in items],
+    }
+    with open(path, "w") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    print(f"эталон записан: {path}")
+
+
+def check_baseline(base: dict, items: list[dict], summary: dict,
+                   tol_wer: float, tol_cer: float, tol_rtf: float) -> bool:
+    """Сверить с эталоном. True — в норме, False — регрессия."""
+    was = base["summary"]
+    print(f"эталон от {base.get('created', '?')}: {was['n']} записей, "
+          f"WER {was['wer']:.3f}  CER {was['cer']:.3f}  RTF {was['rtf']:.3f}")
+    ok = True
+    for name, cur, old, tol, rel in (
+            ("WER", summary["wer"], was["wer"], tol_wer, False),
+            ("CER", summary["cer"], was["cer"], tol_cer, False),
+            ("RTF", summary["rtf"], was["rtf"], tol_rtf, True)):
+        limit = old * tol if rel else tol
+        delta = cur - old
+        bad = delta > limit
+        ok = ok and not bad
+        print(f"  {name} {cur:.3f} ({delta:+.3f}, допуск {limit:.3f}) — "
+              f"{'ХУЖЕ ЭТАЛОНА' if bad else 'в норме'}")
+
+    # Тот же номер, но другая длительность — звук подменили, сравнивать нельзя.
+    old_by_id = {i["id"]: i for i in base["items"]}
+    changed = [i for i in items
+               if i["id"] in old_by_id
+               and abs(i["sec"] - old_by_id[i["id"]]["sec"]) > 0.1]
+    if changed:
+        ok = False
+        print(f"  звук изменился у {len(changed)} записей — эталон несравним, "
+              "снимите новый: --save-baseline")
+
+    worse = []
+    for i in items:
+        old = old_by_id.get(i["id"])
+        if old is not None:
+            worse.append((i["wer"] - old["wer"], i))
+    worse.sort(key=lambda d: -d[0])
+    regressed = [d for d in worse if d[0] > 0.02]
+    if regressed:
+        print("  хуже всего:")
+        for delta, i in regressed[:5]:
+            print(f"    {delta:+.3f} WER  {i['audio']}  {i['hyp'][:70] or '—'}")
+    return ok
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(
         description="WER/CER и скорость распознавания на записях из истории")
@@ -158,6 +252,18 @@ def main() -> None:
                     help="показать N худших записей (0)")
     ap.add_argument("--server", default=DEFAULT_SERVER, help="путь к server.py")
     ap.add_argument("--json", metavar="PATH", help="сохранить результаты в JSON")
+    ap.add_argument("--baseline", default=DEFAULT_BASELINE, metavar="PATH",
+                    help="эталон (данные FlowLocal/eval-baseline.json)")
+    ap.add_argument("--save-baseline", action="store_true",
+                    help="записать текущий результат как эталон")
+    ap.add_argument("--check", action="store_true",
+                    help="сверить с эталоном; код 1, если стало хуже")
+    ap.add_argument("--tol-wer", type=float, default=0.005, metavar="X",
+                    help="допуск WER (0.005)")
+    ap.add_argument("--tol-cer", type=float, default=0.003, metavar="X",
+                    help="допуск CER (0.003)")
+    ap.add_argument("--tol-rtf", type=float, default=0.15, metavar="X",
+                    help="допуск RTF относительно эталона, 0.15 = 15%% (0.15)")
     args = ap.parse_args()
 
     try:
@@ -172,26 +278,57 @@ def main() -> None:
         raise SystemExit(f"нет окружения FlowLocal: {py}")
     if not os.path.exists(args.server):
         raise SystemExit(f"нет server.py: {args.server}")
+    if args.check and args.save_baseline:
+        raise SystemExit("--check и --save-baseline — разные режимы")
 
-    rows = load_rows(args.limit, args.min_sec, args.max_sec)
+    base = None
+    if args.check:
+        if not os.path.exists(args.baseline):
+            raise SystemExit(f"нет эталона: {args.baseline}\n"
+                             "сначала запишите: --save-baseline")
+        with open(args.baseline) as f:
+            base = json.load(f)
+        # Корпус и настройки берём из эталона: «последние 20» уже другие.
+        rows = load_rows(args.limit, args.min_sec, args.max_sec,
+                         [i["id"] for i in base["items"]])
+        args.lang = base.get("settings", {}).get("lang", args.lang)
+        args.vad = "on" if base.get("settings", {}).get("vad", "on") == "on" else "off"
+    else:
+        rows = load_rows(args.limit, args.min_sec, args.max_sec)
     if not rows:
         raise SystemExit("в истории нет записей с звуком и текстом")
 
     runs = {"on": [], "off": []}
-    results = []
+    sum_on = sum_off = None
     if args.vad in ("on", "both"):
-        results = evaluate(args.server, py, rows, args.lang, True)
-        runs["on"] = results
-        report(results, "VAD включён", args.show)
+        runs["on"] = evaluate(args.server, py, rows, args.lang, True)
+        title = "Сейчас, VAD включён" if args.check else "VAD включён"
+        sum_on = report(runs["on"], title, args.show)
     if args.vad in ("off", "both"):
-        results = evaluate(args.server, py, rows, args.lang, False)
-        runs["off"] = results
-        report(results, "VAD выключен", args.show)
+        runs["off"] = evaluate(args.server, py, rows, args.lang, False)
+        title = "Сейчас, VAD выключен" if args.check else "VAD выключен"
+        sum_off = report(runs["off"], title, args.show)
     if args.vad == "both":
         on, off = runs["on"], runs["off"]
         d_w = (sum(i["wer"] for i in on) - sum(i["wer"] for i in off)) / len(on)
         d_c = (sum(i["cer"] for i in on) - sum(i["cer"] for i in off)) / len(on)
         print(f"разница (VAD - без VAD): WER {d_w:+.3f}, CER {d_c:+.3f}")
+
+    if args.save_baseline:
+        if sum_on is None:
+            raise SystemExit("эталон снимаем с VAD: --vad on или both")
+        write_baseline(args.baseline, sum_on, runs["on"], args, True)
+
+    if args.check:
+        assert base is not None
+        items = runs["on"] if sum_on is not None else runs["off"]
+        summary = sum_on if sum_on is not None else sum_off
+        if check_baseline(base, items, summary,
+                          args.tol_wer, args.tol_cer, args.tol_rtf):
+            print("эталон пройден")
+        else:
+            print("РЕГРЕССИЯ: стало хуже эталона")
+            sys.exit(1)
 
     if args.json:
         with open(args.json, "w") as f:
