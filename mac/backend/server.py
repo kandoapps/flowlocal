@@ -49,8 +49,8 @@ SR = 16000
 # и его папка может быть только для чтения. Приложение передаёт путь само.
 MODELS_DIR = os.environ.get("FLOWLOCAL_MODELS") or os.path.expanduser(
     "~/Library/Application Support/FlowLocal/Models")
-RU_MODEL = "gigaam-v3-e2e-rnnt"
-EN_MODEL = "nemo-parakeet-tdt-0.6b-v2"
+RU_MODEL = os.environ.get("FLOWLOCAL_RU_MODEL") or "gigaam-v3-e2e-rnnt"
+EN_MODEL = os.environ.get("FLOWLOCAL_EN_MODEL") or "nemo-parakeet-tdt-0.6b-v2"
 QUANT = "int8"
 # Потоки - по производительным ядрам, но не больше четырёх. Замеры:
 # i5-8210Y (2 ядра): 28.8 с речи - 4.0 с на двух потоках против 5.9 с на четырёх;
@@ -230,6 +230,43 @@ def is_english(text: str) -> bool:
             or (lat >= 4 and lat >= 3 * cyr))
 
 
+# Когда GigaAM написал смесью или совсем неуверен, решает не эвристика, а
+# уверенность обеих моделей. Шкалы у них близкие, поэтому порог маленький:
+# на живой проверке русское «Спасибо» дало EN -0.299 против RU -0.323 (разница
+# 0.024 - оставляем русское), английское «Thank you» - RU -0.522 против
+# EN -0.006 (берём английское). Короткие фразы без контекста GigaAM часто
+# пишет наугад («fance» вместо Thank you), поэтому им хватает -0.15.
+EN_WIN = 0.03
+EN_SHORT_LP = -0.15
+EN_LOW_LP = -0.35
+
+
+def should_try_en(text: str, mean_lp: float) -> bool:
+    """Стоит ли переспросить кусок у Parakeet.
+
+    Кроме явной английской фразы - смешанная запись, где латиницы заметно
+    больше кириллицы, и короткие/уверенно непонятные куски без кириллицы.
+    Низкая уверенность сама по себе поводом не считается: «Запусти NPM
+    Instol» GigaAM тоже пишет неуверенно, но это русская фраза с терминами.
+    """
+    lat = len(_LATIN.findall(text))
+    cyr = len(_CYRILLIC.findall(text))
+    words = len(text.split())
+    if is_english(text):
+        return True
+    if lat >= 3 and lat > cyr:
+        return True
+    if cyr == 0 and lat > 0 and ((words < 3 and mean_lp < EN_SHORT_LP)
+                                 or mean_lp < EN_LOW_LP):
+        return True
+    if (words < 3 and mean_lp < EN_SHORT_LP
+            and langdetect.ru_score(text) < langdetect.SURE):
+        # Короткий транслит вроде «сенд ит»: кириллица есть, но русских
+        # признаков в ней нет.
+        return True
+    return False
+
+
 def majority(parts: list[tuple]) -> str:
     en = sum(len(p[0].split()) for p in parts if p[1] == "en")
     ru = sum(len(p[0].split()) for p in parts if p[1] != "en")
@@ -394,13 +431,22 @@ def recognize_ctx(model, audio: np.ndarray, want_conf: bool = True) -> tuple[str
     Без уверенности идём быстрым путём без временных меток: она нужна только
     финальному тексту, чтобы словарь не трогал уверенно распознанные слова.
     """
+    text, conf, _ = recognize_ctx_lp(model, audio, want_conf)
+    return text, conf
+
+
+def recognize_ctx_lp(model, audio: np.ndarray,
+                     want_conf: bool = True) -> tuple[str, list[list], float]:
+    """То же плюс средний logprob токена - для выбора языка по уверенности."""
     if audio.size < SR // 20:
-        return "", []
+        return "", [], 0.0
     if not want_conf:
-        return recognize(model, audio), []
+        return recognize(model, audio), [], 0.0
     res = model.with_timestamps().recognize(audio, sample_rate=SR)
     tokens = res.tokens or []
-    return tokens_text(tokens), tokens_conf(tokens, res.logprobs or [])
+    lps = list(res.logprobs or [])
+    mean = sum(lps) / len(lps) if lps else 0.0
+    return tokens_text(tokens), tokens_conf(tokens, lps), mean
 
 
 def recognize(model, audio: np.ndarray) -> str:
@@ -561,6 +607,7 @@ class Session:
         self.consumed = 0
         self.streamed = 0
         self.parts: list[tuple[str, str, float, list[list]]] = []  # текст, язык, пауза, уверенность
+        self.en_hint = False       # уже разобранный кусок был английским
         self.tried_at = 0
         self.spec: tuple[int, str, str, float, list[list]] | None = None
         self.spec_at = 0
@@ -667,20 +714,31 @@ class Engine:
         want_conf - вернуть уверенность по словам (нужна для словаря).
         """
         if lang == "en" and self.en is not None:
-            text, conf = recognize_ctx(self.en, audio, want_conf)
+            text, conf, _ = recognize_ctx_lp(self.en, audio, want_conf)
             return text, "en", conf
         if lang == "code" and self.en is not None:
             # Код диктуют вперемешку: русское - от GigaAM, английское - от
             # Parakeet, по словам и по времени (codemerge.py). Две модели на
             # кусок - вдвое дольше, но только в приложениях со стилем «Код».
             ru = recognize_words(self.ru, audio)
+            ru_text = " ".join(w.text for w in ru)
+            # Чистый английский GigaAM пишет латиницей. Склеивать его по
+            # словам не с чем: каждая русская «латинская» пара ловила соседние
+            # слова Parakeet, и в тексте появлялось «to to», «the the».
+            if ru_text and not _CYRILLIC.search(ru_text):
+                en_text = " ".join(w.text for w in recognize_words(self.en, audio))
+                if en_text:
+                    return en_text, "en", []
             en = recognize_words(self.en, audio)
             text = codemerge.merge(ru, en)
             return text, codemerge.lang_of(text), []
-        text, conf = recognize_ctx(self.ru, audio, want_conf)
-        if lang == "auto" and self.en is not None and is_english(text):
-            en_text, en_conf = recognize_ctx(self.en, audio, want_conf)
-            if en_text:
+        text, conf, lp = recognize_ctx_lp(self.ru, audio, want_conf)
+        if lang == "auto" and self.en is not None and should_try_en(text, lp):
+            en_text, en_conf, en_lp = recognize_ctx_lp(self.en, audio, want_conf)
+            # Явную английскую фразу Parakeet забирает всегда; в спорных
+            # случаях (смесь, короткое, неуверенное) - только если он заметно
+            # увереннее, иначе русская фраза уехала бы в английскую кашу.
+            if en_text and (is_english(text) or en_lp > lp + EN_WIN):
                 return en_text, "en", en_conf
         return text, "ru", conf
 
@@ -778,6 +836,10 @@ class Engine:
                     s.interim_at = 0
                     if text:
                         s.parts.append((text, lang, pause, conf))
+                    if lang == "en":
+                        # Дальше хвост рисуем английской моделью: русский
+                        # черновик английской речи выглядел как каша.
+                        s.en_hint = True
                     joined = join_parts((t, g) for t, _, g, _ in s.parts)
                 log(f"на ходу: {cut / SR:.1f} с (пауза {pause:.1f} с, {lang}), "
                     f"осталось {(total - start - cut) / SR:.1f} с")
@@ -810,7 +872,8 @@ class Engine:
                 and total - s.interim_at >= INTERIM_STEP_SEC * SR
                 and now >= s.interim_next):
             t0 = time.time()
-            model = self.en if s.lang == "en" and self.en is not None else self.ru
+            en = s.lang == "en" or (s.lang == "auto" and s.en_hint)
+            model = self.en if en and self.en is not None else self.ru
             text = recognize(model, audio)
             cost = time.time() - t0
             with self.cond:

@@ -8,3 +8,11 @@ xcrun swiftc -O -swift-version 5 \
     Sources/FlowLocal/TextStyle.swift Sources/FlowLocal/CodeSpeech.swift Sources/FlowLocal/WhisperGain.swift \
     tools/selftest/main.swift -o build/selftest
 build/selftest
+
+# Определитель языка - на питоне: ему нужны numpy и серверный код.
+PY="$HOME/Library/Application Support/FlowLocal/Python/bin/python3"
+if [ -x "$PY" ]; then
+    "$PY" tools/selftest_lang.py
+else
+    echo "  (проверка языка пропущена: нет окружения FlowLocal)"
+fi
