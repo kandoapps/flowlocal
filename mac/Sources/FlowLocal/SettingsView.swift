@@ -383,9 +383,14 @@ private struct CapsulePane: View {
 private struct CapsulePreview: View {
     @EnvironmentObject var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.controlActiveState) private var controlActiveState
 
     var body: some View {
         let top = state.pillPosition == .top
+        // Предпросмотр живёт только когда окно впереди: иначе шёлк и полоски
+        // крутятся в фоне и жгут процессор (замер: 19% в простое).
+        let live = !reduceMotion && scenePhase == .active && controlActiveState == .key
         ZStack {
             VStack(alignment: .leading, spacing: 9) {
                 Text("Текстовый редактор")
@@ -405,12 +410,12 @@ private struct CapsulePreview: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
             // Появляется и уходит так же, как настоящая капсула (PillPresence).
-            PillPresence(visible: state.showPill) {
+            PillPresence(visible: state.showPill, animate: live) {
                 HStack(spacing: 10) {
                     Text("0:07")
                         .font(.system(size: 13, weight: .semibold).monospacedDigit())
                         .foregroundStyle(Pill.text)
-                    DemoBars(animated: !reduceMotion)
+                    DemoBars(animated: live)
                 }
             }
             .padding(.vertical, top ? 30 : 16)
@@ -443,7 +448,7 @@ private struct DemoBars: View {
     private let count = 14
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: animated ? 1.0 / 30 : 3600)) { context in
+        TimelineView(.animation(minimumInterval: animated ? 1.0 / 24 : 3600)) { context in
             let t = animated ? context.date.timeIntervalSinceReferenceDate : 0
             Canvas { ctx, size in
                 let bar: CGFloat = 2.5, gap: CGFloat = 2.5

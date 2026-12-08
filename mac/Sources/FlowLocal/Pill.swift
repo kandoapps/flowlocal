@@ -167,11 +167,14 @@ enum Pill {
 /// в обратном порядке.
 struct PillPresence<Content: View>: View {
     var visible: Bool
+    /// Живой ли шёлк: предпросмотр в настройках выключает его, когда окно
+    /// не впереди, чтобы не жечь процессор в фоне.
+    var animate: Bool = true
     @ViewBuilder var content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        PillCapsule(live: visible && !reduceMotion, open: open || reduceMotion, content: content)
+        PillCapsule(live: visible && animate && !reduceMotion, open: open || reduceMotion, content: content)
             .opacity(dot ? 1 : 0)
             .scaleEffect(dot || reduceMotion ? 1 : 0.6)
             .onAppear { if visible { show() } }
