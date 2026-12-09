@@ -139,7 +139,13 @@ enum Vocabulary {
     /// conf - уверенность модели по словам. Уверенное слово не трогаем, даже
     /// если оно звучит похоже: модель расслышала его сама, а словарь может
     /// ошибиться. Без conf (старый бэкенд, режим кода) работает как раньше.
-    static func apply(_ text: String, terms: [String], conf: [WordConfidence] = []) -> String {
+    ///
+    /// contextual - термины не от человека, а с экрана (ScreenContext): им
+    /// веры меньше. Заменяются только слова, в которых модель не уверена, и
+    /// при похожести от 0,85; без уверенности модели - лишь точное звучание
+    /// длинного термина («кубернетис» → Kubernetes, но «банк» не станет Bank).
+    static func apply(_ text: String, terms: [String], conf: [WordConfidence] = [],
+                      contextual: Bool = false) -> String {
         let terms = terms.map { $0.trimmingCharacters(in: .whitespaces) }.filter { key($0).count >= 2 }
         guard !terms.isEmpty, !text.isEmpty else { return text }
         let ws = words(text)
@@ -192,6 +198,14 @@ enum Vocabulary {
                     if min(pk.count, tk.count) < 7, pk.first != tk.first { continue }
                     // Модель уверена, а похожесть не абсолютная - не трогаем.
                     if let p = confidence(i, n), p > -0.20, score < 0.90 { continue }
+                    if contextual {
+                        guard score >= 0.85 else { continue }
+                        if let p = confidence(i, n) {
+                            if p > -0.20 { continue }
+                        } else if score < 0.999 || tk.count < 6 {
+                            continue
+                        }
+                    }
                     if score >= threshold(min(pk.count, tk.count)), score > (best?.score ?? 0) {
                         best = (n, term, score)
                     }

@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyAppearance()
         setupStatusItem()
         controller.start()
+        Updater.shared.startSchedule()
         HubSync.start(state) { [weak self] on in self?.setLaunchAtLogin(on) }
 
         if Recorder.permission == .notDetermined {

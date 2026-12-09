@@ -13,6 +13,10 @@ final class Backend {
         case failed(String)
         case exited(Int32)
         case partial(id: Int, text: String, interim: String, words: Int)   // разобрано на ходу + черновик хвоста
+        // Расшифровка файла (Transcriptions).
+        case fileSegment(id: Int, start: Double, end: Double, text: String)
+        case fileProgress(id: Int, done: Double, total: Double)
+        case fileDone(id: Int, text: String?, lang: String?, sec: Double, error: String?)
     }
 
     struct Result {
@@ -85,6 +89,15 @@ final class Backend {
                     completion: @escaping Completion) {
         request(id, Self.packet(["cmd": "transcribe", "id": id, "lang": lang], samples),
                 timeout: timeout, completion: completion)
+    }
+
+    /// Расшифровать файл wav 16 кГц: бэкенд читает его сам и отвечает событиями.
+    func file(_ id: Int, path: String, lang: String) {
+        send(Self.header(["cmd": "file", "id": id, "path": path, "lang": lang]))
+    }
+
+    func cancelFile(_ id: Int) {
+        send(Self.header(["cmd": "cancel_file", "id": id]))
     }
 
     private static func header(_ obj: [String: Any]) -> Data {
@@ -246,6 +259,14 @@ final class Backend {
                 switch event {
                 case "ready": emit(.ready(obj["model"] as? String ?? "?"))
                 case "error": emit(.failed(obj["message"] as? String ?? "Ошибка распознавания"))
+                case "file_segment":
+                    emit(.fileSegment(id: obj["id"] as? Int ?? -1, start: Self.num(obj["start"]),
+                                      end: Self.num(obj["end"]), text: obj["text"] as? String ?? ""))
+                case "file_progress":
+                    emit(.fileProgress(id: obj["id"] as? Int ?? -1, done: Self.num(obj["done"]), total: Self.num(obj["total"])))
+                case "file_done":
+                    emit(.fileDone(id: obj["id"] as? Int ?? -1, text: obj["text"] as? String,
+                                   lang: obj["lang"] as? String, sec: Self.num(obj["sec"]), error: obj["error"] as? String))
                 case "partial":
                     emit(.partial(id: obj["id"] as? Int ?? -1, text: obj["text"] as? String ?? "",
                                   interim: obj["interim"] as? String ?? "", words: obj["words"] as? Int ?? 0))
@@ -271,6 +292,11 @@ final class Backend {
             }
             DispatchQueue.main.async { cb(result) }
         }
+    }
+
+    /// JSON-число: 12 приходит как Int, 12.5 - как Double.
+    private static func num(_ raw: Any?) -> Double {
+        (raw as? Double) ?? (raw as? Int).map(Double.init) ?? 0
     }
 
     /// Уверенность по словам из ответа бэкенда: [[слово, logprob], ...].

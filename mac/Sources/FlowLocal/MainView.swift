@@ -57,6 +57,7 @@ struct MainView: View {
                     case .stats: StatsView()
                     case .style: StyleView()
                     case .dictionary: DictionaryView()
+                    case .files: FilesView()
                     case .settings: SettingsView(actions: actions)
                     }
                 }
@@ -142,6 +143,8 @@ private struct Sidebar: View {
                 WeekCard()
                     .transition(.opacity)
             }
+            UpdateBadge(actions: actions)
+                .padding(.top, Space.s3)
             WhisperSwitch()
                 .padding(.top, Space.s3)
             StatusLine(actions: actions)
@@ -175,6 +178,7 @@ private struct NavItem: View {
                 Text(tab.title)
                     .font(NLFont.ui(13.5, .medium))
                 Spacer(minLength: 0)
+                if tab == .files { FilesProgress() }
             }
             .foregroundStyle(selected || hover ? NL.textPrimary : NL.textSecondary)
             .padding(.horizontal, 10)
@@ -482,5 +486,63 @@ struct SceneBridgeCapture: ViewModifier {
 
     func body(content: Content) -> some View {
         content.onAppear { SceneBridge.openWindow = openWindow }
+    }
+}
+
+/// Расшифровка идёт - процент у пункта «Файлы», видно с любого раздела.
+private struct FilesProgress: View {
+    @ObservedObject private var model = Transcriptions.shared
+
+    var body: some View {
+        if let t = model.items.first(where: \.isActive) {
+            Text(t.status == .running ? "\(Int(t.progress * 100))%" : "…")
+                .font(NLFont.ui(11.5, .semibold))
+                .monospacedDigit()
+                .foregroundStyle(NL.textAccent)
+                .contentTransition(.numericText(value: t.progress))
+                .animation(Motion.base, value: t.progress)
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
+        }
+    }
+}
+
+/// Вышла новая версия - плашка над «Шёпотом», ведёт в настройки.
+private struct UpdateBadge: View {
+    @ObservedObject private var updater = Updater.shared
+    let actions: AppActions
+    @State private var hover = false
+
+    var body: some View {
+        Group {
+            if case let .available(version, _) = updater.state {
+                Button(action: actions.openSettings) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(NL.textAccent)
+                            .symbolEffect(.bounce, value: version)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Доступна версия \(version)")
+                                .font(NLFont.ui(12.5, .semibold))
+                                .foregroundStyle(NL.textPrimary)
+                            Text("Обновить в настройках")
+                                .font(NLFont.ui(11.5))
+                                .foregroundStyle(NL.textTertiary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                        .fill(hover ? NL.active : NL.subtle))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hover = $0 }
+                .animation(Motion.fast, value: hover)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(Motion.slow, value: updater.state)
     }
 }

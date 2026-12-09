@@ -76,7 +76,7 @@ struct HomeView: View {
         return state.voiceRatio.formatted(.number.precision(.fractionLength(1))) + "×"
     }
 
-    private var today: [Entry] { state.history.filter { Calendar.current.isDateInToday($0.date) } }
+    private var today: [Entry] { state.todayEntries }
 
     /// Сегодняшние диктовки; сегодня пусто - пять последних.
     private var recentItems: [Entry] {

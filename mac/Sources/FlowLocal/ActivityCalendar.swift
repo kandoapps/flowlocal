@@ -5,6 +5,7 @@ import SwiftUI
 // истории остаются только его диктовки; щелчок ещё раз - снова все.
 // Годы листаются стрелками: история хранится вся, без лимита.
 struct ActivityCalendar: View {
+    @EnvironmentObject var state: AppState
     let history: [Entry]
     @Binding var selected: Date?
 
@@ -24,7 +25,7 @@ struct ActivityCalendar: View {
     }
 
     var body: some View {
-        let stats = Self.daily(history, cal)
+        let stats = state.memo("daily") { Self.daily(history, cal) }
         let top = Self.levels(stats)
         VStack(alignment: .leading, spacing: 10) {
             header(stats)

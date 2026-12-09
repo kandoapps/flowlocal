@@ -20,6 +20,15 @@ Parakeet TDT 0.6b v2 для английского переспроса.
     -> {"cmd": "cancel", "id": 7}
     -> {"cmd": "transcribe", "id": 8, "samples": N} + байты     запасной путь: целиком
 
+Расшифровка файла - длинная, поэтому событиями и по кускам: между кусками
+рабочий поток отдаёт себя диктовке, и запись во время расшифровки не ждёт.
+
+    -> {"cmd": "file", "id": 9, "path": "/tmp/x.wav", "lang": "auto"}   wav 16 кГц 16 бит
+    <- {"event": "file_segment", "id": 9, "start": 12.4, "end": 21.0, "text": "...", "lang": "ru"}
+    <- {"event": "file_progress", "id": 9, "done": 21.0, "total": 3600.0}
+    <- {"event": "file_done", "id": 9, "text": "...", "sec": 74.2}   или "error": "..."
+    -> {"cmd": "cancel_file", "id": 9}
+
     <- {"event": "ready", "model": "ru"|"en"}
     <- {"event": "error", "message": "..."}
 
@@ -92,7 +101,11 @@ QUIET_RATIO = 0.18           # пауза - заметно тише средне
 # при ожидании после отпускания ~0.1 с: хвост почти всегда разобран заранее.
 MIN_TAIL_SEC = 6.0           # с какой длины берёмся резать окончательный кусок
 KEEP_TAIL_SEC = 1.8          # последние 1.8 с не трогаем: человек ещё говорит
-MAX_FEED_SEC = 12.0          # кусок не длиннее: отпускание не ждёт долгий кусок
+# Кусок не длиннее: отпускание не ждёт долгий кусок. Было 12 с; замер
+# 2026-12-09 (tools/asr_tune.py, два набора по 30 и 60 длинных записей):
+# 14 с - WER 0,109→0,104 и 0,103→0,097, CER -0,002…-0,003; 16, 20, 25 и 10 -
+# хуже или без разницы. Длиннее FORCE_CUT_SEC не ставить.
+MAX_FEED_SEC = 14.0
 LONG_PAUSE_WINS = 3          # пауза от 0.6 с - граница фразы, режем по ней
 SHORT_PAUSE_OK_SEC = 12.0    # 200 мс паузы хватает, только если накопилось столько
 FORCE_CUT_SEC = 14.0         # монолог без пауз: дальше режем по самому тихому месту
@@ -120,6 +133,25 @@ VAD_MIN_SPEECH_MS = 200
 VAD_MIN_SILENCE_MS = 250
 VAD_SPEECH_PAD_MS = 100
 VAD_TRAILING_SEC = 0.3       # столько тишины в конце - «договорил»
+
+# Подмена констант нарезки для замеров (tools/asr_tune.py), без правки кода:
+# FLOWLOCAL_TUNE='{"MAX_FEED_SEC": 20, "LONG_PAUSE_WINS": 2}'. Подменяются
+# только числа из этого модуля, набранные заглавными.
+def _apply_tune() -> None:
+    raw = os.environ.get("FLOWLOCAL_TUNE")
+    if not raw:
+        return
+    try:
+        tune = json.loads(raw)
+    except ValueError:
+        return
+    g = globals()
+    for k, v in tune.items():
+        if k.isupper() and isinstance(g.get(k), (int, float)) and isinstance(v, (int, float)):
+            g[k] = type(g[k])(v)
+
+
+_apply_tune()
 
 # Загружается один раз в Engine; None - модель не встала, работаем по энергии.
 VAD = None
@@ -628,6 +660,19 @@ class Session:
         self.size = need
 
 
+class FileJob:
+    """Расшифровка файла: позиция и куски с отметками времени."""
+
+    def __init__(self, fid: int, audio: np.ndarray, lang: str) -> None:
+        self.id = fid
+        self.audio = audio
+        self.lang = lang
+        self.pos = 0
+        self.parts: list[tuple[str, str, float, list[list]]] = []
+        self.t0 = time.time()
+        self.cancelled = False
+
+
 class Engine:
     def __init__(self) -> None:
         self.ru = None
@@ -636,6 +681,7 @@ class Engine:
         self.cond = threading.Condition(self.lock)
         self.session: Session | None = None
         self.jobs: list[tuple[object, np.ndarray, str, float]] = []
+        self.files: list[FileJob] = []
 
     # --- загрузка
 
@@ -698,6 +744,55 @@ class Engine:
             if self.session is not None and self.session.id == sid:
                 self.session.cancelled = True
                 self.session = None
+
+    def add_file(self, fid: int, path: str, lang: str) -> None:
+        audio = read_wav(path)
+        with self.cond:
+            self.files.append(FileJob(fid, audio, lang))
+            self.cond.notify()
+
+    def cancel_file(self, fid: int) -> None:
+        with self.cond:
+            for f in self.files:
+                if f.id == fid:
+                    f.cancelled = True
+            self.files = [f for f in self.files if f.id != fid]
+
+    def _file_step(self, f: FileJob) -> None:
+        """Один кусок файла - как в segmented: не длиннее MAX_FEED_SEC, рез
+        по самой поздней паузе. Тишина в файле (паузы, музыка) даёт пустой
+        текст - такой кусок просто пропускается."""
+        audio = f.audio
+        limit = int(MAX_FEED_SEC * SR)
+        keep = int(KEEP_TAIL_SEC * SR)
+        start = f.pos
+        if audio.size - start > limit:
+            found = find_pause(audio[start:start + limit + keep], True)
+            cut = found[0] if found is not None else quietest(audio[start:start + limit])
+            cut = max(cut, WIN)
+            gap = found[1] if found is not None else 0.0
+        else:
+            cut, gap = audio.size - start, 0.0
+        piece = audio[start:start + cut]
+        text, got, conf = ("", "ru", [])
+        if piece.size >= SR // 20 and float(np.sqrt(np.mean(piece * piece))) > 1e-4:
+            text, got, conf = self.rec_piece(piece, f.lang, False)
+        if f.cancelled:
+            return
+        f.pos = start + cut
+        if text:
+            f.parts.append((text, got, gap, conf))
+            emit({"event": "file_segment", "id": f.id, "start": round(start / SR, 2),
+                  "end": round(f.pos / SR, 2), "text": text, "lang": got})
+        emit({"event": "file_progress", "id": f.id, "done": round(f.pos / SR, 2),
+              "total": round(audio.size / SR, 2)})
+        if f.pos >= audio.size:
+            with self.cond:
+                self.files = [x for x in self.files if x is not f]
+            emit({"event": "file_done", "id": f.id,
+                  "text": join_parts((t, g) for t, _, g, _ in f.parts),
+                  "lang": majority(f.parts) if f.parts else "ru",
+                  "sec": round(time.time() - f.t0, 2)})
 
     def add_job(self, sid, audio: np.ndarray, lang: str) -> None:
         with self.cond:
@@ -771,7 +866,8 @@ class Engine:
 
     def _has_work(self) -> bool:
         s = self.session
-        return bool(self.jobs) or (s is not None and (s.finishing or s.size - s.tried_at >= int(TICK * SR)))
+        return (bool(self.jobs) or (s is None and bool(self.files))
+                or (s is not None and (s.finishing or s.size - s.tried_at >= int(TICK * SR))))
 
     def worker(self) -> None:
         while True:
@@ -781,6 +877,9 @@ class Engine:
                 job = None
                 if not (s is not None and s.finishing) and self.jobs:
                     job = self.jobs.pop(0)
+                # Файл - только пока никто не диктует: кусок короткий, и
+                # новая запись ждёт не дольше одного куска.
+                fjob = self.files[0] if s is None and job is None and self.files else None
             try:
                 if s is not None and s.finishing:
                     self._finish(s)
@@ -788,6 +887,8 @@ class Engine:
                     self._transcribe(job)
                 elif s is not None and not s.cancelled:
                     self._stream(s)
+                elif fjob is not None:
+                    self._file_step(fjob)
             except Exception as e:  # noqa: BLE001 - рабочий поток не должен умирать
                 log(f"ошибка распознавания: {type(e).__name__}: {e}")
                 if s is not None and s.finishing:
@@ -797,6 +898,10 @@ class Engine:
                             self.session = None
                 elif job is not None:
                     emit({"id": job[0], "error": f"{type(e).__name__}: {e}"})
+                elif fjob is not None:
+                    with self.cond:
+                        self.files = [x for x in self.files if x is not fjob]
+                    emit({"event": "file_done", "id": fjob.id, "error": f"{type(e).__name__}: {e}"})
 
     def _stream(self, s: Session) -> None:
         with self.cond:
@@ -987,6 +1092,13 @@ def serve() -> None:
                     emit({"id": req.get("id"), "error": "Нет такой диктовки"})
             elif cmd == "cancel":
                 eng.cancel(int(req["id"]))
+            elif cmd == "file":
+                try:
+                    eng.add_file(int(req["id"]), str(req["path"]), str(req.get("lang", "auto")))
+                except (OSError, EOFError, SystemExit, wave.Error) as e:
+                    emit({"event": "file_done", "id": req.get("id"), "error": f"файл не прочитался: {e}"})
+            elif cmd == "cancel_file":
+                eng.cancel_file(int(req["id"]))
             elif cmd == "transcribe":
                 audio = read_floats(stdin, int(req.get("samples", 0)))
                 eng.add_job(req.get("id"), audio, str(req.get("lang", "auto")))

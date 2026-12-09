@@ -20,8 +20,19 @@ struct DictionaryView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             terms
+            screen
+            SnippetsSection()
             learned
         }
+    }
+
+    private var screen: some View {
+        VStack(spacing: 0) {
+            ToggleRow(title: "Подсказки с экрана",
+                      detail: "В начале записи FlowLocal смотрит на поле, куда вы диктуете, и берёт оттуда латинские имена и термины — Kubernetes, FlowLocal, user_id. Сказанное похоже встанет так, как написано на экране. Ничего не сохраняется; пароли не читаются.",
+                      isOn: $state.useScreenContext)
+        }
+        .nlCard(padding: 0)
     }
 
     private var terms: some View {
@@ -168,6 +179,134 @@ private struct CorrectionRow: View {
         }
         .padding(.horizontal, 18)
         .frame(height: 48)
+        .background(hover ? NL.rowHover : .clear)
+        .onHover { hover = $0 }
+        .animation(Motion.fast, value: hover)
+    }
+}
+
+/// «Заготовки»: сказали фразу - вставился готовый текст (Snippets.swift).
+private struct SnippetsSection: View {
+    @EnvironmentObject var state: AppState
+    @State private var trigger = ""
+    @State private var text = ""
+    @FocusState private var focus: Field?
+
+    private enum Field { case trigger, text }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeading("Заготовки")
+            Text("Скажите фразу — вставится готовый текст: «моя почта» → адрес, «мой телефон» → номер, «подпись» → подпись письма. Работает и целиком, и посреди фразы.")
+                .font(NLFont.ui(13))
+                .lineSpacing(2)
+                .foregroundStyle(NL.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 8) {
+                TextField("", text: $trigger, prompt: Text("Что сказать").foregroundColor(NL.textPlaceholder))
+                    .textFieldStyle(.plain)
+                    .font(NLFont.ui(14))
+                    .foregroundStyle(NL.textPrimary)
+                    .focused($focus, equals: .trigger)
+                    .onSubmit { focus = .text }
+                    .padding(.horizontal, 16)
+                    .frame(height: 40)
+                    .silkField(focus == .trigger)
+                    .frame(width: 200)
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(NL.textQuaternary)
+                    .frame(height: 40)
+                TextField("", text: $text, prompt: Text("Что вставить").foregroundColor(NL.textPlaceholder), axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(NLFont.ui(14))
+                    .foregroundStyle(NL.textPrimary)
+                    .lineLimit(1...6)
+                    .focused($focus, equals: .text)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .frame(minHeight: 40)
+                    .silkField(focus == .text)
+                Button("Добавить", action: add)
+                    .buttonStyle(InkButtonStyle())
+                    .disabled(!canAdd)
+            }
+            .animation(Motion.base, value: focus)
+            VStack(spacing: 0) {
+                ForEach(state.snippets) { item in
+                    SnippetRow(item: item) {
+                        withMotion(Motion.moderate) { state.snippets.removeAll { $0.id == item.id } }
+                    }
+                    .overlay(alignment: .top) { NL.border.frame(height: Stroke.line) }
+                    .transition(.opacity)
+                }
+                if state.snippets.isEmpty {
+                    Text("Заготовок пока нет.")
+                        .font(NLFont.ui(13))
+                        .foregroundStyle(NL.textTertiary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 18)
+                        .frame(height: 48)
+                }
+            }
+            .nlCard(padding: 0)
+            .motion(Motion.moderate, value: state.snippets.map(\.id))
+        }
+    }
+
+    private var canAdd: Bool {
+        !Snippets.tokens(trigger).isEmpty && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func add() {
+        guard canAdd else { return }
+        let t = trigger.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = Snippets.tokens(t)
+        withMotion(Motion.moderate) {
+            // Тот же триггер - заменяем текст, а не заводим второй.
+            state.snippets.removeAll { Snippets.tokens($0.trigger) == key }
+            state.snippets.append(Snippet(trigger: t, text: text.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        trigger = ""
+        text = ""
+        focus = .trigger
+    }
+}
+
+private struct SnippetRow: View {
+    let item: Snippet
+    let remove: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("«\(item.trigger)»")
+                .font(NLFont.ui(14, .semibold))
+                .foregroundStyle(NL.textPrimary)
+            Image(systemName: "arrow.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(NL.textQuaternary)
+            Text(item.text)
+                .font(NLFont.ui(14))
+                .foregroundStyle(NL.textSecondary)
+                .lineLimit(2)
+                .truncationMode(.tail)
+            Spacer()
+            Button(action: remove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(NL.textTertiary)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(hover ? NL.hover : .clear))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .opacity(hover ? 1 : 0)
+            .help("Удалить заготовку")
+            .accessibilityLabel("Удалить заготовку \(item.trigger)")
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
         .background(hover ? NL.rowHover : .clear)
         .onHover { hover = $0 }
         .animation(Motion.fast, value: hover)

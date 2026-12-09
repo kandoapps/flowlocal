@@ -37,6 +37,8 @@ final class Controller {
     /// Куда диктуем: приложение впереди в начале записи.
     private var target: (id: String?, name: String?) = (nil, nil)
     private let watcher = CorrectionWatcher()
+    /// Термины с экрана на эту диктовку (ScreenContext) и её номер.
+    private var context: (session: Int, terms: [String]) = (0, [])
 
     private let holdID: UInt32 = 1
     private let escapeID: UInt32 = 2
@@ -62,6 +64,7 @@ final class Controller {
         }
         player.onEnd = { [weak self] in self?.state.playing = nil }
         backend.onEvent = { [weak self] in self?.handle($0) }
+        Transcriptions.shared.backend = backend
         startBackend()
         bindHotkeys()
     }
@@ -151,8 +154,15 @@ final class Controller {
             Log.write("распознавание: \(msg)")
             lastBackendError = msg
             if state.backend != .ready { state.backend = .failed(msg) }
+        case let .fileSegment(id, start, end, text):
+            Transcriptions.shared.segment(job: id, start: start, end: end, text: text)
+        case let .fileProgress(id, done, total):
+            Transcriptions.shared.progress(job: id, done: done, total: total)
+        case let .fileDone(id, text, lang, sec, error):
+            Transcriptions.shared.finished(job: id, text: text, lang: lang, spent: sec, error: error)
         case let .exited(code):
             Log.write("распознавание завершилось с кодом \(code)")
+            Transcriptions.shared.backendRestarted()
             state.englishReady = false
             guard restarts < 3 else {
                 state.backend = .failed(lastBackendError
@@ -236,6 +246,15 @@ final class Controller {
         liveFinal = ("", "")
         LiveWords.shared.reset()
         LevelStore.shared.reset()
+        context = (id, [])
+        // Своё окно и обучение - читать нечего.
+        if state.useScreenContext, target.id != nil, !state.tutorialPractice {
+            ScreenContext.capture(skip: state.vocabulary) { [weak self] terms in
+                guard let self, self.context.session == id, !terms.isEmpty else { return }
+                self.context.terms = terms
+                Log.write("контекст с экрана: \(terms.count) терминов")
+            }
+        }
         state.phase = .recording(since: Date(), locked: locked)
         if state.showPill { pill.present() }
         HotkeyCenter.shared.register(id: escapeID, keyCode: UInt32(kVK_Escape), modifiers: 0,
@@ -471,7 +490,7 @@ final class Controller {
         Log.write(String(format: "диктовка: звук=%.1fс на_ходу=%.1fс хвост=%.1fс заранее=%@ | ожидание=%.2fс язык=%@",
                          draft.seconds, r.streamedSec, r.tailSec, r.specHit ? "да" : "нет", r.wait, r.lang))
         var entry = draft
-        apply(r.text, to: &entry, conf: r.conf)
+        apply(r.text, to: &entry, conf: r.conf, context: context.terms)
         entry.lang = r.lang
         let text = entry.text
         LiveWords.shared.update(final: text, interim: "")
@@ -589,9 +608,9 @@ final class Controller {
     /// Распознанный текст - в диктовку: чистка по настройкам, исходный
     /// сохраняется, только если чистка что-то поменяла.
     private func apply(_ recognized: String, to entry: inout Entry,
-                       conf: [WordConfidence] = []) {
+                       conf: [WordConfidence] = [], context: [String] = []) {
         let raw = recognized.trimmingCharacters(in: .whitespacesAndNewlines)
-        let clean = state.process(raw, style: state.style(for: entry.appID), conf: conf)
+        let clean = state.process(raw, style: state.style(for: entry.appID), conf: conf, context: context)
         entry.text = clean
         entry.raw = clean == raw ? nil : raw
         entry.words = Entry.count(clean)

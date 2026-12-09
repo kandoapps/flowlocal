@@ -20,7 +20,7 @@ enum BackendState: Equatable {
 /// Разделы главного окна - пункты сайдбара. Настройки - последний пункт,
 /// ⌘, открывает его.
 enum Tab: String, CaseIterable, Identifiable {
-    case home, history, stats, style, dictionary, settings
+    case home, history, stats, style, dictionary, files, settings
 
     var id: String { rawValue }
     var title: String {
@@ -30,6 +30,7 @@ enum Tab: String, CaseIterable, Identifiable {
         case .stats: return "Обзор"
         case .style: return "Стиль"
         case .dictionary: return "Словарь"
+        case .files: return "Файлы"
         case .settings: return "Настройки"
         }
     }
@@ -41,6 +42,7 @@ enum Tab: String, CaseIterable, Identifiable {
         case .stats: return "chart.bar"
         case .style: return "textformat"
         case .dictionary: return "character.book.closed"
+        case .files: return "doc.text"
         case .settings: return "gearshape"
         }
     }
@@ -292,7 +294,29 @@ final class AppState: ObservableObject {
     @Published var phase: Phase = .idle {
         didSet { if phase != oldValue { SuiteBroadcast.phase(phase) } }
     }
-    @Published var history: [Entry] = []
+    @Published var history: [Entry] = [] {
+        didSet { historyVersion &+= 1 }
+    }
+    /// Растёт при каждой правке истории: ключ кэша статистики. Окно
+    /// перерисовывается от любой смены состояния (фаза записи, уровень),
+    /// а пересчёт статистики по тысячам диктовок занимал десятки мс на кадр.
+    private(set) var historyVersion = 0
+    private let statsCache = StatsCache()
+
+    /// Значение, выведенное из истории: считается один раз на версию истории
+    /// (и на день - «сегодня» и «за неделю» сдвигаются в полночь).
+    func memo<T>(_ key: String, _ compute: () -> T) -> T {
+        let day = Calendar.current.startOfDay(for: Date())
+        if statsCache.version != historyVersion || statsCache.day != day {
+            statsCache.version = historyVersion
+            statsCache.day = day
+            statsCache.values.removeAll(keepingCapacity: true)
+        }
+        if let v = statsCache.values[key] as? T { return v }
+        let v = compute()
+        statsCache.values[key] = v
+        return v
+    }
     @Published var micGranted = false
     @Published var axTrusted = false
 
@@ -412,6 +436,14 @@ final class AppState: ObservableObject {
     @Published var learnFromEdits: Bool {
         didSet { UserDefaults.standard.set(learnFromEdits, forKey: "learnFromEdits") }
     }
+    /// Голосовые заготовки: фраза → готовый текст (Snippets.swift).
+    @Published var snippets: [Snippet] {
+        didSet { Self.save(snippets, "snippets") }
+    }
+    /// Брать имена и термины из поля, куда диктуем (ScreenContext.swift).
+    @Published var useScreenContext: Bool {
+        didSet { UserDefaults.standard.set(useScreenContext, forKey: "useScreenContext") }
+    }
     /// Диктовка, которую правят в окне («Исправить…»).
     @Published var editing: Entry?
     /// Короткие метки у строк истории: «Распознано заново», «В записи тишина».
@@ -446,17 +478,29 @@ final class AppState: ObservableObject {
 
     /// Распознанное - в текст диктовки: чистка, словарь, отделка стиля.
     /// conf - уверенность модели по словам: уверенные слова словарь не трогает.
-    func process(_ raw: String, style: TextStyle, conf: [WordConfidence] = []) -> String {
+    ///
+    /// context - термины с экрана (поле, куда диктуем): применяются строже
+    /// словаря, только к словам, в которых модель не уверена.
+    func process(_ raw: String, style: TextStyle, conf: [WordConfidence] = [],
+                 context: [String] = []) -> String {
+        func terms(_ text: String) -> String {
+            let own = Vocabulary.apply(text, terms: vocabulary, conf: conf)
+            guard !context.isEmpty else { return own }
+            return Vocabulary.apply(own, terms: context, conf: conf, contextual: true)
+        }
+        // Заготовка, сказанная целиком, - как есть: без точки и заглавной от стиля.
+        let plain = TextCleaner.clean(raw, cleanup(for: style))
+        if let m = Snippets.apply(plain, snippets), m.whole { return m.text }
+        func expand(_ text: String) -> String { Snippets.apply(text, snippets)?.text ?? text }
         // «Переписка» - для одной короткой реплики. Длиннее одного предложения
         // это уже связный текст: заглавные и точки как в обычном стиле.
         if style == .chat {
             let full = TextCleaner.clean(raw, cleanup(for: .standard))
             if TextStyle.sentenceCount(full) > 1 {
-                return Vocabulary.apply(full, terms: vocabulary, conf: conf)
+                return expand(terms(full))
             }
         }
-        let clean = TextCleaner.clean(raw, cleanup(for: style))
-        return style.finish(Vocabulary.apply(clean, terms: vocabulary, conf: conf))
+        return expand(style.finish(terms(plain)))
     }
 
     func addCorrections(_ pairs: [(from: String, to: String)]) {
@@ -538,6 +582,8 @@ final class AppState: ObservableObject {
         vocabulary = d.stringArray(forKey: "vocabulary") ?? []
         corrections = Self.load([Vocabulary.Correction].self, "learnedCorrections") ?? []
         learnFromEdits = d.object(forKey: "learnFromEdits") as? Bool ?? true
+        snippets = Self.load([Snippet].self, "snippets") ?? []
+        useScreenContext = d.object(forKey: "useScreenContext") as? Bool ?? true
         if let saved = Self.load([AppStyleRule].self, "appStyles") {
             appStyles = saved
         } else {
@@ -638,12 +684,12 @@ final class AppState: ObservableObject {
     }
 
     /// Сколько лишних слов убрала чистка за всё время.
-    var removedWords: Int {
+    var removedWords: Int { memo("removedWords") {
         history.reduce(0) { sum, e in
             guard let raw = e.raw else { return sum }
             return sum + max(0, Entry.count(raw) - e.words)
         }
-    }
+    } }
 
     /// Сколько последних диктовок хранят звук. Текст хранится весь и всегда:
     /// история и статистика «за всё время» - по всем диктовкам. Звук тяжёлый,
@@ -760,57 +806,57 @@ final class AppState: ObservableObject {
     /// около 40 слов в минуту.
     static let typingWPM = 40.0
 
-    var wordsToday: Int {
-        let cal = Calendar.current
-        return history.filter { cal.isDateInToday($0.date) }.reduce(0) { $0 + $1.words }
-    }
+    /// Диктовки за сегодня.
+    var todayEntries: [Entry] { memo("today") {
+        let start = Calendar.current.startOfDay(for: Date())
+        return history.filter { $0.date >= start }
+    } }
 
-    var wordsWeek: Int {
-        let since = Calendar.current.date(byAdding: .day, value: -6, to: Calendar.current.startOfDay(for: Date()))!
-        return history.filter { $0.date >= since }.reduce(0) { $0 + $1.words }
-    }
+    var wordsToday: Int { memo("wordsToday") { todayEntries.reduce(0) { $0 + $1.words } } }
 
-    var dictationsToday: Int {
-        history.filter { Calendar.current.isDateInToday($0.date) }.count
-    }
+    var wordsWeek: Int { memo("wordsWeek") { recent(days: 7).reduce(0) { $0 + $1.words } } }
+
+    var dictationsToday: Int { todayEntries.count }
 
     /// Слов в минуту речи - по всем распознанным диктовкам.
-    var speedWPM: Int {
+    var speedWPM: Int { memo("speedWPM") {
         let ok = history.filter { !$0.failed }
         let words = ok.reduce(0) { $0 + $1.words }
         let minutes = ok.reduce(0) { $0 + $1.seconds } / 60
         return minutes > 0.05 ? Int((Double(words) / minutes).rounded()) : 0
-    }
+    } }
 
     /// Минут сэкономлено против печати: сколько бы печатали минус сколько говорили.
-    var savedMinutes: Int {
+    var savedMinutes: Int { memo("savedMinutes") {
         let saved = history.reduce(0.0) { $0 + max(0, Double($1.words) / Self.typingWPM - $1.seconds / 60) }
         return Int(saved.rounded())
-    }
+    } }
 
     var voiceRatio: Double {
         Double(speedWPM) / Self.typingWPM
     }
 
     /// Диктовки за последние `days` дней, считая сегодня.
-    func recent(days: Int) -> [Entry] {
+    func recent(days: Int) -> [Entry] { memo("recent\(days)") {
         let cal = Calendar.current
         let since = cal.date(byAdding: .day, value: -(days - 1), to: cal.startOfDay(for: Date()))!
         return history.filter { $0.date >= since }
-    }
+    } }
 
     /// Минут сэкономлено за последние `days` дней - так же, как за всё время.
-    func savedMinutes(days: Int) -> Int {
+    func savedMinutes(days: Int) -> Int { memo("saved\(days)") {
         let saved = recent(days: days)
             .reduce(0.0) { $0 + max(0, Double($1.words) / Self.typingWPM - $1.seconds / 60) }
         return Int(saved.rounded())
-    }
+    } }
 
     /// Слова за последние 7 дней, сегодня - последний.
     var lastDays: [DayWords] { lastDays(7) }
 
     /// Слова по дням за последние `count` дней, сегодня - последний.
-    func lastDays(_ count: Int) -> [DayWords] {
+    func lastDays(_ count: Int) -> [DayWords] { memo("lastDays\(count)") { computeLastDays(count) } }
+
+    private func computeLastDays(_ count: Int) -> [DayWords] {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
         var byDay: [Date: Int] = [:]
@@ -822,4 +868,12 @@ final class AppState: ObservableObject {
             return DayWords(date: day, words: byDay[day] ?? 0)
         }
     }
+}
+
+/// Кэш статистики по истории (AppState.memo). Класс - чтобы заполнять его
+/// из вычисляемых свойств без mutating.
+private final class StatsCache {
+    var version = -1
+    var day = Date.distantPast
+    var values: [String: Any] = [:]
 }

@@ -103,6 +103,42 @@ eq(code("Сделай, чтобы функция возвращала пусто
 eq(code("Кавычки. Привет, мир, кавычки."), "\"привет мир\"", "строка по-русски")
 eq(code("Let Gritchen равно, привет."), "let gritchen = привет", "вывод склейки двух моделей")
 
+
+print("Заготовки")
+let snips = [Snippet(trigger: "моя почта", text: "roma@example.com"),
+             Snippet(trigger: "подпись", text: "С уважением,\nРома"),
+             Snippet(trigger: "моя рабочая почта", text: "roma@work.ru")]
+check(Snippets.apply("Моя почта.", snips) == .init(whole: true, text: "roma@example.com"), "сказали только триггер")
+check(Snippets.apply("моя почта", snips)?.whole == true, "без знаков и с маленькой")
+eq(Snippets.apply("Напиши мне на моя почта, пожалуйста.", snips)?.text ?? "-",
+   "Напиши мне на roma@example.com, пожалуйста.", "триггер посреди фразы")
+eq(Snippets.apply("Пиши на моя рабочая почта.", snips)?.text ?? "-",
+   "Пиши на roma@work.ru.", "длинный триггер раньше короткого")
+check(Snippets.apply("Подпись.", snips)?.text == "С уважением,\nРома", "многострочная заготовка")
+check(Snippets.apply("Мою почту проверь.", snips) == nil, "другая форма слова - не заготовка")
+check(Snippets.apply("Обычный текст.", snips) == nil, "без триггера - nil")
+check(Snippets.apply("Код.", [Snippet(trigger: "кот", text: "🐈")]) == nil, "короткий триггер только точно")
+
+print("Подсказки с экрана")
+let screenText = """
+Привет! Деплой в Kubernetes упал, смотри логи FlowLocal и user_id в S3.
+Это обычный text с английскими words. API отдаёт 500. Kubernetes снова.
+Bank of America.
+"""
+let found = ScreenContext.terms(in: screenText)
+check(found.first == "Kubernetes", "частый термин первым", "\(found)")
+for t in ["FlowLocal", "user_id", "S3", "API"] { check(found.contains(t), "нашёлся \(t)", "\(found)") }
+for t in ["text", "words", "Bank", "Привет"] { check(!found.contains(t), "не термин: \(t)", "\(found)") }
+check(ScreenContext.terms(in: "Пиши на roma@example.com и https://GitHub.com").isEmpty, "адреса и ссылки - не термины",
+      "\(ScreenContext.terms(in: "Пиши на roma@example.com и https://GitHub.com"))")
+eq(Vocabulary.apply("Деплой в кубернетис упал.", terms: ["Kubernetes"],
+                    conf: conf([("деплой", -0.02), ("в", -0.01), ("кубернетис", -0.6), ("упал", -0.02)]), contextual: true),
+   "Деплой в Kubernetes упал.", "с экрана: неуверенное слово правим")
+eq(Vocabulary.apply("Деплой в кубернетис упал.", terms: ["Kubernetes"],
+                    conf: conf([("деплой", -0.02), ("в", -0.01), ("кубернетис", -0.05), ("упал", -0.02)]), contextual: true),
+   "Деплой в кубернетис упал.", "с экрана: уверенное не трогаем")
+eq(Vocabulary.apply("Зайди в банк.", terms: ["Bank"], contextual: true), "Зайди в банк.", "с экрана: банк не Bank")
+
 print("Режим шёпота")
 func rms(_ x: ArraySlice<Float>) -> Float { sqrt(x.reduce(0) { $0 + $1 * $1 } / Float(max(1, x.count))) }
 func tone(_ amp: Float, seconds: Double) -> [Float] {

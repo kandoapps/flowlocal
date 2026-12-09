@@ -705,6 +705,8 @@ private struct SystemPane: View {
             }
         }
 
+        UpdatesGroup()
+
         SettingsGroup(title: "О программе") {
             SettingRow(title: "FlowLocal \(AppInfo.version)",
                        detail: "Распознавание работает на этом Маке, без интернета.") {
@@ -748,5 +750,70 @@ private struct SystemPane: View {
         let word = n % 10 == 1 && n % 100 != 11 ? "файл"
             : (2...4).contains(n % 10) && !(12...14).contains(n % 100) ? "файла" : "файлов"
         return "\(n) \(word) · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
+    }
+}
+
+// MARK: - обновления
+
+private struct UpdatesGroup: View {
+    @ObservedObject private var updater = Updater.shared
+
+    var body: some View {
+        SettingsGroup(title: "Обновления",
+                      footer: "Новые версии берутся из GitHub Releases. Приложение заменяется на месте и перезапускается — настройки, словарь и история остаются.") {
+            ToggleRow(title: "Проверять автоматически",
+                      detail: "Раз в сутки. Уходит только запрос к GitHub — без данных о вас.",
+                      isOn: $updater.automatic)
+            RowDivider()
+            SettingRow(title: title, detail: detail) {
+                HStack(spacing: 8) {
+                    if case .downloading(let p) = updater.state {
+                        ProgressView(value: p ?? 0)
+                            .progressViewStyle(.linear)
+                            .frame(width: 120)
+                    } else if updater.state == .installing || updater.state == .checking {
+                        ProgressView().controlSize(.small)
+                    }
+                    if case .available = updater.state {
+                        Button(updater.canInstallInPlace ? "Обновить" : "Скачать") { updater.install() }
+                            .nlButton(.primary)
+                    } else {
+                        Button("Проверить") { updater.check() }
+                            .nlButton()
+                            .disabled(updater.state == .checking || updater.state == .installing || isDownloading)
+                    }
+                }
+            }
+            .animation(Motion.base, value: updater.state)
+        }
+    }
+
+    private var isDownloading: Bool {
+        if case .downloading = updater.state { return true }
+        return false
+    }
+
+    private var title: String {
+        switch updater.state {
+        case let .available(version, _): return "Доступна версия \(version)"
+        case .downloading: return "Скачиваю обновление…"
+        case .installing: return "Устанавливаю…"
+        case .upToDate: return "Установлена последняя версия"
+        case .checking: return "Проверяю…"
+        default: return "Версия \(AppInfo.version)"
+        }
+    }
+
+    private var detail: String {
+        switch updater.state {
+        case let .available(_, notes): return notes
+        case let .failed(why): return why
+        case .downloading(let p?): return "\(Int(p * 100))%"
+        default:
+            guard let last = updater.lastCheck else { return "Ещё не проверялось" }
+            let f = RelativeDateTimeFormatter()
+            f.locale = Locale(identifier: "ru_RU")
+            return "Проверено \(f.localizedString(for: last, relativeTo: Date()))"
+        }
     }
 }
