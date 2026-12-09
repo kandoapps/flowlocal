@@ -5,8 +5,8 @@
 #
 # Версию и sha256 обновляет mac/tools/bump-cask.sh после выпуска релиза.
 cask "flowlocal" do
-  version "3.4"
-  sha256 "acc499016fcf3293b6201a64a27215a2388a8fbed99e0628e70e4be74c4b034c"
+  version "3.5"
+  sha256 "8d77e532431ea8542f7c3d8e99f78e4fcc9578e91dc035c11306ed123f7fb3ac"
 
   url "https://github.com/kandoapps/flowlocal/releases/download/v#{version}/FlowLocal-#{version}.dmg"
   name "FlowLocal"
