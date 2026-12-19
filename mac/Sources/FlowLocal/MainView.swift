@@ -91,27 +91,28 @@ struct MainView: View {
 
 /// Новый раздел проступает со сдвигом на 6pt - своей анимацией, не
 /// общей со сменой раздела.
-private struct PageAppear: ViewModifier {
+struct PageAppear: ViewModifier {
     @State private var shown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
             .opacity(shown ? 1 : 0)
-            .offset(y: shown || reduceMotion ? 0 : 6)
+            .offset(y: shown || reduceMotion ? 0 : 12)
+            .scaleEffect(shown || reduceMotion ? 1 : 0.985, anchor: .top)
             .onAppear {
                 if reduceMotion { shown = true } else { withAnimation(Motion.moderate) { shown = true } }
             }
     }
 }
 
-/// Страница раздела: колонка до 760pt по центру, поля 40pt.
+/// Страница раздела: колонка до 1040pt по центру, поля 32pt.
 struct PageScroll<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28, content: content)
+            VStack(alignment: .leading, spacing: 24, content: content)
                 .frame(maxWidth: Space.contentMax, alignment: .leading)
                 .padding(.horizontal, Space.page)
                 .padding(.top, Space.s3)
@@ -132,20 +133,27 @@ private struct Sidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             // Место «светофоров».
-            Color.clear.frame(height: 50)
-            ForEach(Tab.allCases) { tab in
-                NavItem(tab: tab, selected: state.tab == tab, namespace: thumb) {
+            HStack(spacing: 10) {
+                Channels()
+                Text("FlowLocal").nlDisplay(20).foregroundStyle(NL.textPrimary)
+            }
+            .padding(.leading, 12).padding(.top, 44).padding(.bottom, 18)
+            ForEach([Tab.home, .history, .files, .dictionary]) { tab in
+                NavItem(tab: tab, selected: state.tab == tab || (state.tab == .style && tab == .dictionary), namespace: thumb) {
                     withMotion(Motion.position) { state.tab = tab }
                 }
             }
-            Spacer(minLength: Space.s4)
+            Spacer(minLength: 4)
             if !state.history.isEmpty {
-                WeekCard()
+                ViewThatFits(in: .vertical) {
+                    Button { state.tab = .stats } label: { WeekCard() }
+                        .buttonStyle(.plain).fixedSize(horizontal: false, vertical: true)
+                        .help("Обзор (⌘3)")
+                    Color.clear.frame(height: 0)
+                }
                     .transition(.opacity)
             }
             UpdateBadge(actions: actions)
-                .padding(.top, Space.s3)
-            WhisperSwitch()
                 .padding(.top, Space.s3)
             StatusLine(actions: actions)
                 .padding(.top, Space.s2)
@@ -171,49 +179,55 @@ private struct NavItem: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Image(systemName: tab.symbol)
                     .font(.system(size: 13, weight: .medium))
                     .frame(width: 18)
                 Text(tab.title)
-                    .font(NLFont.ui(13.5, .medium))
+                    .font(NLFont.ui(15, .medium))
                 Spacer(minLength: 0)
-                if tab == .files { FilesProgress() }
+                if #available(macOS 15, *), tab == .files { MeetingIndicator() }
+                if tab == .files { FilesProgress(selected: selected) }
+                Text("⌘\(String(tab.shortcut.character))")
+                    .font(NLFont.ui(12, .medium)).monospacedDigit()
+                    .opacity(hover || selected ? 0.68 : 0)
+                    .accessibilityHidden(true)
             }
-            .foregroundStyle(selected || hover ? NL.textPrimary : NL.textSecondary)
-            .padding(.horizontal, 10)
-            .frame(height: 32)
+            .foregroundStyle(selected ? NL.canvas : hover ? NL.textPrimary : NL.textSecondary)
+            .padding(.horizontal, 14)
+            .frame(height: 38)
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                        .fill(NL.subtle)
+                    Capsule()
+                        .fill(NL.textPrimary)
                         .matchedGeometryEffect(id: "thumb", in: namespace)
                 } else if hover {
-                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                        .fill(NL.subtle)
+                    Capsule().fill(NL.subtle)
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .animation(Motion.fast, value: hover)
+        .motion(Motion.fast, value: hover)
         .help("\(tab.title) (⌘\(String(tab.shortcut.character)))")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-/// Неделя в сайдбаре - единственная живая вещь окна: слова и сэкономленное
-/// время белым по кадру кобальтового шёлка.
 private struct WeekCard: View {
     @EnvironmentObject var state: AppState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("На этой неделе")
-                .nlType(.caption)
+            HStack {
+                Text("За неделю").nlType(.caption)
+                Spacer()
+                Label("Обзор", systemImage: "chart.bar")
+                    .font(NLFont.ui(12, .medium)).foregroundStyle(NL.textInfo)
+            }
             Text(grouped(state.wordsWeek))
-                .nlDisplay(22, .medium)
+                .nlDisplay(26, .medium).foregroundStyle(NL.textPrimary)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -224,11 +238,10 @@ private struct WeekCard: View {
                 .nlType(.caption)
                 .lineLimit(2)
         }
-        .foregroundStyle(Color.white)
+        .foregroundStyle(NL.textSecondary)
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background { SilkFill() }
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .nlCard(padding: 0)
         .motion(Motion.slow, value: state.wordsWeek)
     }
 
@@ -257,14 +270,14 @@ private struct StatusLine: View {
             Button(action: actions.openSettings) {
                 Image(systemName: "gearshape")
                     .font(.system(size: 13))
-                    .foregroundStyle(hover ? NL.textPrimary : NL.textTertiary)
+                    .foregroundStyle(state.tab == .settings ? NL.textAccent : hover ? NL.textPrimary : NL.textTertiary)
                     .frame(width: 26, height: 26)
-                    .background(Circle().fill(hover ? NL.hover : .clear))
+                    .background(Circle().fill(state.tab == .settings ? NL.accentSubtle : hover ? NL.hover : .clear))
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .onHover { hover = $0 }
-            .animation(Motion.fast, value: hover)
+            .motion(Motion.fast, value: hover)
             .help("Настройки (⌘,)")
             .accessibilityLabel("Настройки")
         }
@@ -280,45 +293,6 @@ private struct StatusLine: View {
         case .failed: return NL.danger
         case .starting: return NL.warning
         }
-    }
-}
-
-/// Режим шёпота одним щелчком: капсула-переключатель над состоянием.
-private struct WhisperSwitch: View {
-    @EnvironmentObject var state: AppState
-    @State private var hover = false
-
-    var body: some View {
-        Button {
-            withMotion(Motion.base) { state.whisperMode.toggle() }
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: state.whisperMode ? "waveform.badge.mic" : "waveform")
-                    .font(.system(size: 12, weight: .medium))
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 18)
-                Text("Шёпот")
-                    .font(NLFont.ui(13, .medium))
-                Spacer(minLength: 0)
-                Capsule()
-                    .fill(state.whisperMode ? NL.accent : NL.borderStrong)
-                    .frame(width: 28, height: 16)
-                    .overlay(alignment: state.whisperMode ? .trailing : .leading) {
-                        Circle().fill(NL.textOnAccent).frame(width: 12, height: 12).padding(2)
-                    }
-            }
-            .foregroundStyle(state.whisperMode ? NL.textPrimary : NL.textSecondary)
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-            .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(hover ? NL.hover : .clear))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .animation(Motion.fast, value: hover)
-        .help("Режим шёпота: тихая речь усиливается (⌥⌘W)")
-        .accessibilityLabel("Режим шёпота")
-        .accessibilityValue(state.whisperMode ? "включён" : "выключен")
     }
 }
 
@@ -409,8 +383,7 @@ struct WindowDragArea: NSViewRepresentable {
 
 // MARK: - поиск
 
-/// Поле поиска «Шёлка»: мягкая surface; в фокусе - белый фон и кобальтовая
-/// линия 1.5. ⌘F забирает фокус, Esc очищает.
+/// Поиск с зелёной рамкой в фокусе. ⌘F забирает фокус, Esc очищает.
 struct SearchField: View {
     @Binding var text: String
     var focusRequest: Int
@@ -450,15 +423,15 @@ struct SearchField: View {
             }
         }
         .padding(.horizontal, 16)
-        .frame(height: 44)
+        .frame(height: 48)
         .background(focused ? NL.canvas : NL.surface,
                     in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .strokeBorder(focused ? NL.borderFocus : .clear, lineWidth: Stroke.line)
+                .strokeBorder(focused ? NL.borderFocus : NL.border, lineWidth: focused ? 2 : 1)
         }
-        .animation(Motion.base, value: focused)
-        .animation(Motion.fast, value: text.isEmpty)
+        .motion(Motion.base, value: focused)
+        .motion(Motion.fast, value: text.isEmpty)
         .onChange(of: focusRequest) { _, _ in focused = true }
     }
 }
@@ -491,6 +464,7 @@ struct SceneBridgeCapture: ViewModifier {
 
 /// Расшифровка идёт - процент у пункта «Файлы», видно с любого раздела.
 private struct FilesProgress: View {
+    let selected: Bool
     @ObservedObject private var model = Transcriptions.shared
 
     var body: some View {
@@ -498,9 +472,9 @@ private struct FilesProgress: View {
             Text(t.status == .running ? "\(Int(t.progress * 100))%" : "…")
                 .font(NLFont.ui(11.5, .semibold))
                 .monospacedDigit()
-                .foregroundStyle(NL.textAccent)
+                .foregroundStyle(selected ? NL.canvas : NL.textAccent)
                 .contentTransition(.numericText(value: t.progress))
-                .animation(Motion.base, value: t.progress)
+                .motion(Motion.base, value: t.progress)
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
         }
     }
@@ -539,10 +513,10 @@ private struct UpdateBadge: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { hover = $0 }
-                .animation(Motion.fast, value: hover)
+                .motion(Motion.fast, value: hover)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(Motion.slow, value: updater.state)
+        .motion(Motion.slow, value: updater.state)
     }
 }

@@ -12,17 +12,14 @@ struct OnboardingView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                VStack(alignment: .leading, spacing: Space.s2) {
-                    Text("Три шага — и можно говорить")
-                        .nlDisplay(26)
-                        .foregroundStyle(NL.textPrimary)
-                    Text("Диктуйте в любом приложении. Звук и текст не покидают этот Mac — без аккаунта и облака.")
-                        .font(NLFont.ui(14.5))
-                        .lineSpacing(3)
-                        .foregroundStyle(NL.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                PrismCover {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Первая диктовка").nlDisplay(30).foregroundStyle(.white)
+                        Text("Три шага до первой записи. Звук и текст остаются на этом Маке.")
+                            .font(NLFont.ui(15)).foregroundStyle(.white.opacity(0.75))
+                            .frame(maxWidth: 300, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-
                 VStack(spacing: 0) {
                     Step(number: 1, title: "Микрофон", detail: "Слушает, только пока вы держите клавишу.",
                          done: state.micGranted) {
@@ -62,7 +59,7 @@ struct OnboardingView: View {
                 .opacity(allDone ? 1 : 0.45)
                 .offset(y: allDone ? 0 : 4)
             }
-            .frame(maxWidth: 560, alignment: .leading)
+            .frame(maxWidth: Space.contentMax, alignment: .leading)
             .padding(.horizontal, Space.page)
             .padding(.top, Space.s8)
             .padding(.bottom, Space.s12)
@@ -154,29 +151,8 @@ private struct Step<Action: View>: View {
     }
 }
 
-/// Кобальтовая таблетка - главное действие окна («Сохранить»).
 struct InkButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        InkBody(configuration: configuration)
-    }
-
-    private struct InkBody: View {
-        let configuration: ButtonStyleConfiguration
-        @State private var hover = false
-
-        var body: some View {
-            configuration.label
-                .font(NLFont.ui(13.5, .medium))
-                .foregroundStyle(NL.textOnAccent)
-                .padding(.horizontal, 18)
-                .frame(height: Size.controlMd)
-                .background(configuration.isPressed ? NL.accentActive : NL.accent, in: Capsule(style: .continuous))
-                .scaleEffect(configuration.isPressed ? 0.98 : 1)
-                .offset(y: hover && !configuration.isPressed ? -1 : 0)
-                .contentShape(Capsule(style: .continuous))
-                .onHover { hover = $0 }
-                .animation(Motion.fast, value: hover)
-                .animation(Motion.fast, value: configuration.isPressed)
-        }
+        NLButtonStyle(kind: .primary).makeBody(configuration: configuration)
     }
 }

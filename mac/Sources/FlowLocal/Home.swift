@@ -17,6 +17,12 @@ struct HomeView: View {
             } else {
                 PageScroll {
                     header
+                    HStack {
+                        Button { MiniEditor.shared.show(state) } label: { Label("Редактор", systemImage: "square.and.pencil") }.nlButton(.secondary, .sm)
+                        Button { state.tab = .files } label: { Label("Встреча", systemImage: "person.2") }.nlButton(.secondary, .sm)
+                        Spacer()
+                        Button { state.tab = .stats } label: { Label("Обзор", systemImage: "chart.bar") }.nlButton(.ghost, .sm)
+                    }
                     AttentionBanner(actions: actions)
                     if state.isBusy {
                         LivePanel(actions: actions)
@@ -36,19 +42,18 @@ struct HomeView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(greeting)
-                .nlDisplay(24)
-                .foregroundStyle(NL.textPrimary)
-            HStack(spacing: 6) {
-                Text("Удерживайте")
-                KeyCaps(preset: state.hotkey)
-                Text("в любом окне и говорите — текст появится там, где курсор.")
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.9)
-            }
-            .font(NLFont.ui(14))
-            .foregroundStyle(NL.textSecondary)
+        PrismCover(live: state.isBusy) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(greeting).nlDisplay(38).foregroundStyle(.white)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                HStack(spacing: 8) {
+                    Text("Зажмите")
+                    KeyCaps(preset: state.hotkey, onCover: true)
+                    Text("и говорите")
+                }.font(NLFont.ui(14)).foregroundStyle(.white).fixedSize()
+                Text("Текст появится на месте курсора.")
+                    .font(NLFont.ui(14)).foregroundStyle(.white.opacity(0.7))
+            }.layoutPriority(1)
         }
     }
 
@@ -62,12 +67,12 @@ struct HomeView: View {
     }
 
     private var stats: some View {
-        HStack(alignment: .top, spacing: Space.s6) {
+        HStack(alignment: .top, spacing: 12) {
             StatTile(value: grouped(state.wordsToday), label: plural(state.wordsToday, "слово", "слова", "слов") + " сегодня")
             StatTile(value: grouped(state.dictationsToday),
                      label: plural(state.dictationsToday, "диктовка", "диктовки", "диктовок"))
             StatTile(value: state.speedWPM > 0 ? grouped(state.speedWPM) : "—", label: "слов в минуту")
-            StatTile(value: ratio, label: "быстрее клавиатуры")
+            StatTile(value: ratio, label: "быстрее набора")
         }
     }
 
@@ -90,7 +95,7 @@ struct HomeView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Text(today.isEmpty ? "Недавние" : "Сегодня")
-                    .nlDisplay(14, .medium)
+                    .nlDisplay(20, .medium)
                     .foregroundStyle(NL.textPrimary)
                 Spacer()
                 Button {
@@ -108,7 +113,7 @@ struct HomeView: View {
     }
 }
 
-/// Число и подпись - строкой, без карточки.
+/// Сводка за день.
 struct StatTile: View {
     let value: String
     let label: String
@@ -116,7 +121,7 @@ struct StatTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(value)
-                .nlDisplay(22, .medium)
+                .nlDisplay(26, .medium)
                 .monospacedDigit()
                 .foregroundStyle(NL.textPrimary)
                 .lineLimit(1)
@@ -125,9 +130,10 @@ struct StatTile: View {
             Text(label)
                 .font(NLFont.ui(12.5))
                 .foregroundStyle(NL.textTertiary)
-                .lineLimit(1)
+                .lineLimit(1).minimumScaleFactor(0.72)
+                .frame(height: 18, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .nlCard(padding: 14)
         .motion(Motion.slow, value: value)
         .accessibilityElement(children: .combine)
     }
@@ -165,25 +171,4 @@ private struct AttentionBanner: View {
         .transition(.opacity)
         .motion(Motion.moderate, value: state.statusText)
     }
-}
-
-/// Кадр кобальтового шёлка (Resources/Silk.jpg) во всю площадь - фон
-/// единственной шёлковой карточки окна. Кадра нет - сплошной кобальт.
-struct SilkFill: View {
-    var body: some View {
-        ZStack {
-            NL.accent
-            if let image = SilkImage.shared {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-enum SilkImage {
-    static let shared: NSImage? = Bundle.main.url(forResource: "Silk", withExtension: "jpg")
-        .flatMap { NSImage(contentsOf: $0) }
 }

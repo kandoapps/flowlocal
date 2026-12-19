@@ -4,52 +4,56 @@ import UniformTypeIdentifiers
 
 // «Стиль» - как писать текст в каждом приложении и как слушать голос.
 // Сверху - четыре стиля с примером; под ними - приложения со своим стилем;
-// остальные пишутся по общим настройкам. Ниже - режим шёпота.
+// остальные пишутся по общим настройкам.
 struct StyleView: View {
     @EnvironmentObject var state: AppState
+    @State private var preview: TextStyle = .chat
+    @State private var phrase = ""
+    @FocusState private var focused: Bool
 
     var body: some View {
         PageScroll {
-            VStack(alignment: .leading, spacing: Space.s2) {
+            HStack {
+                Button { state.tab = .dictionary } label: { Image(systemName: "chevron.left") }
+                    .nlButton(.secondary, .sm).help("Вернуться в словарь")
                 PageTitle("Стиль")
-                Text("Как писать текст там, куда вы диктуете. Приложение узнаётся по тому, какое было впереди в начале записи.")
-                    .font(NLFont.ui(14.5))
-                    .lineSpacing(3)
-                    .foregroundStyle(NL.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             styles
             apps
-            voice
         }
     }
 
     private var styles: some View {
-        HStack(spacing: 10) {
-            ForEach(TextStyle.allCases) { style in
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(style.title)
-                        .font(NLFont.ui(13.5, .semibold))
-                        .foregroundStyle(NL.textPrimary)
-                    Text(style.sample)
-                        .font(NLFont.ui(13, .medium))
-                        .foregroundStyle(NL.textPrimary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(NL.canvas, in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
-                    Text(style.detail)
-                        .font(NLFont.ui(12))
-                        .foregroundStyle(NL.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
+        let example = preview == .code ? "let user name равно пять" : "ну я отправлю ссылку вечером"
+        let input = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = state.process(input.isEmpty ? example : input, style: preview)
+        return VStack(alignment: .leading, spacing: 16) {
+            PrismaTabs(items: [(.standard, "Обычный", "text.alignleft"), (.chat, "Переписка", "bubble.left.and.bubble.right"),
+                               (.formal, "Письмо", "envelope"), (.code, "Код", "chevron.left.forwardslash.chevron.right")],
+                       selection: $preview)
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Пример диктовки").font(NLFont.ui(13, .medium)).foregroundStyle(NL.textSecondary)
+                HStack {
+                    Image(systemName: "waveform").foregroundStyle(NL.textInfo)
+                    TextField(example, text: $phrase).textFieldStyle(.plain).focused($focused)
+                        .font(NLFont.ui(15)).foregroundStyle(NL.textPrimary)
+                    if !phrase.isEmpty {
+                        Button { phrase = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).help("Вернуть пример")
+                    }
                 }
-                .padding(14)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .nlCard(padding: 0, radius: 12)
+                .padding(.horizontal, 14).frame(height: 48).prismaField(focused)
+                Text(result.isEmpty ? "После чистки текст пуст" : result)
+                    .font(preview == .code ? .system(size: 18, design: .monospaced) : NLFont.display(21, .semibold))
+                    .foregroundStyle(NL.textPrimary).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 4)
+                Text(preview.detail).font(NLFont.ui(14)).foregroundStyle(NL.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .nlCard(padding: 20)
         }
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var apps: some View {
@@ -92,17 +96,6 @@ struct StyleView: View {
         }
     }
 
-    private var voice: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionHeading("Голос")
-            VStack(spacing: 0) {
-                ToggleRow(title: "Режим шёпота",
-                          detail: "Тихая речь усиливается до обычной: можно диктовать вполголоса — в офисе или ночью. Включается и в сайдбаре, и в меню «Диктовка» (⌥⌘W).",
-                          isOn: $state.whisperMode)
-            }
-            .nlCard(padding: 0)
-        }
-    }
 }
 
 /// Приложение и его стиль.
@@ -144,7 +137,7 @@ private struct AppRuleRow: View {
         .frame(height: 54)
         .background(hover ? NL.rowHover : .clear)
         .onHover { hover = $0 }
-        .animation(Motion.fast, value: hover)
+        .motion(Motion.fast, value: hover)
     }
 
     private var binding: Binding<TextStyle> {
@@ -247,7 +240,7 @@ struct ToggleRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: Space.s4)
-            Toggle("", isOn: $isOn.animation(Motion.base))
+            Toggle("", isOn: $isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .tint(NL.accent)
@@ -264,7 +257,7 @@ struct PageTitle: View {
 
     var body: some View {
         Text(text)
-            .nlDisplay(26)
+            .nlDisplay(40)
             .foregroundStyle(NL.textPrimary)
     }
 }
@@ -276,7 +269,7 @@ struct SectionHeading: View {
 
     var body: some View {
         Text(text)
-            .nlDisplay(14, .medium)
+            .nlDisplay(18, .medium)
             .foregroundStyle(NL.textPrimary)
     }
 }

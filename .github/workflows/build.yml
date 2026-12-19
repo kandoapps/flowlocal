@@ -10,7 +10,7 @@ on:
 
 jobs:
   macos:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -18,7 +18,7 @@ jobs:
       - name: swiftc
         working-directory: mac
         run: |
-          xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
+          xcrun swiftc -O -whole-module-optimization -num-threads 3 -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
             -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
             Sources/FlowLocal/*.swift -o FlowLocal \
             -framework AppKit -framework AVFoundation -framework Carbon -framework ApplicationServices
@@ -29,4 +29,4 @@ jobs:
 
       - name: бэкенд
         working-directory: mac/backend
-        run: python3 -m py_compile server.py langdetect.py
+        run: python3 -m py_compile server.py langdetect.py codemerge.py diarize.py

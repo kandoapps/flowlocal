@@ -37,12 +37,12 @@ struct AppCommands: Commands {
         }
 
         CommandMenu("Диктовка") {
+            Button("Мини-редактор") { MiniEditor.shared.show(state) }
+                .keyboardShortcut("m", modifiers: [.option, .command, .shift])
             Button(state.isRecording ? "Закончить диктовку" : "Начать диктовку", action: actions.toggleDictation)
                 .disabled(!state.isRecording && !state.canDictate)
             Button("Отменить диктовку", action: actions.cancelDictation)
                 .disabled(!state.isBusy)
-            Toggle("Режим шёпота", isOn: $state.whisperMode)
-                .keyboardShortcut("w", modifiers: [.command, .option])
             Divider()
             EntryCommands(state: state, entries: state.entries(state.historySelection), actions: actions,
                           editing: false)

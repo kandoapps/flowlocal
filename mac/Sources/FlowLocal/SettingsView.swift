@@ -3,7 +3,7 @@ import Carbon.HIToolbox
 import SwiftUI
 
 // «Настройки» - последний раздел окна (⌘,). Четыре вкладки: Основные
-// (клавиши, язык, вставка, микрофон), Капсула, Текст (чистка и замены),
+// (клавиши, язык, вставка, микрофон), Голос, Текст (чистка и замены),
 // Система (тема, запуск, история, разрешения). Всё сохраняется сразу: каждое
 // поле пишет прямо в AppState, а тот - в UserDefaults. Hub Settings
 // по-прежнему может менять те же ключи (HubSync).
@@ -12,26 +12,23 @@ struct SettingsView: View {
     let actions: AppActions
     @AppStorage("settingsPane") private var paneRaw = SettingsPane.main.rawValue
 
-    private var pane: SettingsPane { SettingsPane(rawValue: paneRaw) ?? .main }
+    private var pane: SettingsPane { paneRaw == "capsule" ? .system : SettingsPane(rawValue: paneRaw) ?? .main }
 
     var body: some View {
         PageScroll {
-            VStack(alignment: .leading, spacing: Space.s2) {
+            HStack {
                 PageTitle("Настройки")
-                Text("Клавиши, вставка, капсула записи и чистка текста. Всё сохраняется сразу.")
-                    .font(NLFont.ui(14.5))
-                    .lineSpacing(3)
-                    .foregroundStyle(NL.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Label("Автосохранение", systemImage: "checkmark.circle")
+                    .font(NLFont.ui(13)).foregroundStyle(NL.textSecondary)
+                    .help("Изменения сохраняются сразу")
             }
-            SegmentedChoice(
-                options: SettingsPane.allCases.map { ($0, $0.title) },
-                selection: Binding(get: { pane }, set: { paneRaw = $0.rawValue }),
-                large: true)
+            PrismaTabs(items: SettingsPane.allCases.map { ($0, $0.title, $0.symbol) },
+                       selection: Binding(get: { pane }, set: { paneRaw = $0.rawValue }))
             Group {
                 switch pane {
                 case .main: MainPane(actions: actions)
-                case .capsule: CapsulePane()
+                case .voice: VoiceOptions()
                 case .text: TextPane()
                 case .system: SystemPane(actions: actions)
                 }
@@ -39,19 +36,29 @@ struct SettingsView: View {
             // Смена вкладки без перехода: прежняя уходит сразу, иначе две
             // вкладки на миг лежат друг на друге.
             .id(pane)
+            .modifier(PageAppear())
             .transaction(value: pane) { $0.animation = nil }
         }
     }
 }
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case main, capsule, text, system
+    case main, voice, text, system
 
     var id: String { rawValue }
+    var symbol: String {
+        switch self {
+        case .main: return "slider.horizontal.3"
+        case .voice: return "mic"
+        case .text: return "textformat"
+        case .system: return "macwindow"
+        }
+    }
+
     var title: String {
         switch self {
         case .main: return "Основные"
-        case .capsule: return "Капсула"
+        case .voice: return "Голос"
         case .text: return "Текст"
         case .system: return "Система"
         }
@@ -60,11 +67,10 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
 // MARK: - общие кирпичики
 
-/// Выбор из нескольких вариантов - те же сегменты, что SilkSegmented.
+/// Выбор из нескольких вариантов - те же сегменты, что PrismaSegmented.
 struct SegmentedChoice<T: Hashable>: View {
     let options: [(T, String)]
     @Binding var selection: T
-    var large = false
     @Namespace private var thumb
 
     var body: some View {
@@ -76,16 +82,16 @@ struct SegmentedChoice<T: Hashable>: View {
                     withMotion(Motion.position) { selection = value }
                 } label: {
                     Text(title)
-                        .font(NLFont.ui(large ? 13.5 : 13, .medium))
+                        .font(NLFont.ui(13, .medium))
                         .foregroundStyle(selected ? NL.textPrimary : NL.textSecondary)
-                        .padding(.horizontal, large ? 16 : 13)
-                        .frame(height: large ? 32 : 28)
+                        .padding(.horizontal, 13)
+                        .frame(height: 30)
                         .background {
                             if selected {
-                                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                Capsule()
                                     .fill(NL.key)
                                     .overlay {
-                                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                        Capsule()
                                             .strokeBorder(NL.keyLine, lineWidth: Stroke.line)
                                     }
                                     .matchedGeometryEffect(id: "thumb", in: thumb)
@@ -98,7 +104,7 @@ struct SegmentedChoice<T: Hashable>: View {
             }
         }
         .padding(3)
-        .background(NL.surface, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+        .background(NL.surface, in: Capsule())
         .fixedSize()
     }
 }
@@ -138,12 +144,17 @@ struct RowDivider: View {
 /// Группа: заголовок, карточка со строками и пояснение под ней.
 private struct SettingsGroup<Content: View>: View {
     let title: String
+    let symbol: String
     var footer: String?
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeading(title)
+            HStack(spacing: 10) {
+                Image(systemName: symbol).font(.system(size: 15, weight: .medium))
+                    .frame(width: 22).foregroundStyle(NL.textInfo)
+                SectionHeading(title)
+            }
             VStack(spacing: 0, content: content)
                 .nlCard(padding: 0)
             if let footer { FormFooter(footer) }
@@ -165,8 +176,8 @@ struct NLTextField: View {
             .focused($focused)
             .padding(.horizontal, 14)
             .frame(height: Size.controlMd)
-            .silkField(focused)
-            .animation(Motion.base, value: focused)
+            .prismaField(focused)
+            .motion(Motion.base, value: focused)
     }
 }
 
@@ -179,13 +190,13 @@ private struct MainPane: View {
     var body: some View {
         HotkeysGroup(actions: actions)
 
-        SettingsGroup(title: "Распознавание") {
+        SettingsGroup(title: "Распознавание", symbol: "globe") {
             SettingRow(title: "Язык", detail: "«Авто» различает русский и английский по ходу речи.") {
                 SegmentedChoice(options: LangMode.allCases.map { ($0, $0.title) }, selection: $state.langMode)
             }
         }
 
-        SettingsGroup(title: "Вставка") {
+        SettingsGroup(title: "Вставка", symbol: "doc.on.clipboard") {
             ToggleRow(title: "Вставлять текст в активное окно",
                       detail: "Иначе текст остаётся только в ленте.",
                       isOn: $state.insertAutomatically)
@@ -204,7 +215,7 @@ private struct MainPane: View {
         }
         .motion(Motion.moderate, value: state.insertAutomatically)
 
-        SettingsGroup(title: "Микрофон") {
+        SettingsGroup(title: "Микрофон", symbol: "mic") {
             SettingRow(title: "Источник", detail: "Микрофон слушает, только пока идёт запись.") {
                 MicPicker()
             }
@@ -247,7 +258,7 @@ private struct HotkeysGroup: View {
     private static let off = HotkeyPreset(id: "off", keyCode: UInt32(kVK_Space), modifiers: 0, keys: [])
 
     var body: some View {
-        SettingsGroup(title: "Сочетания клавиш",
+        SettingsGroup(title: "Сочетания клавиш", symbol: "keyboard",
                footer: "Работают в любом приложении. Esc во время записи — отмена. Нажмите на сочетание и введите новое; Esc отменяет ввод.") {
             row(.hold, detail: "Держите и говорите, отпустите — текст на месте.")
             RowDivider()
@@ -282,11 +293,11 @@ private struct HotkeysGroup: View {
                         }
                         .padding(.horizontal, 8)
                         .frame(minHeight: 34)
-                        .silkField(isRecording)
+                        .prismaField(isRecording)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .animation(Motion.base, value: isRecording)
+                    .motion(Motion.base, value: isRecording)
                     .accessibilityLabel("Сочетание «\(role.title)»")
                     .accessibilityHint("Нажмите, чтобы ввести новое")
                     // Убрать можно, пока второй способ остаётся: иначе диктовку
@@ -364,8 +375,8 @@ private struct CapsulePane: View {
             CapsulePreview()
         }
 
-        SettingsGroup(title: "Капсула записи",
-               footer: "Чёрная плашка с временем записи и бегущими полосками. Выключите — во время записи на экране ничего не появится, а о записи скажут значок в строке меню и звук.") {
+        SettingsGroup(title: "Капсула записи", symbol: "waveform",
+               footer: "Зелёная точка означает запись, синяя — распознавание. Полоски и угол расхождения лучей меняются с громкостью голоса.") {
             ToggleRow(title: "Показывать капсулу",
                       detail: "Поверх всех окон, пока идёт запись.",
                       isOn: $state.showPill)
@@ -388,7 +399,7 @@ private struct CapsulePreview: View {
 
     var body: some View {
         let top = state.pillPosition == .top
-        // Предпросмотр живёт только когда окно впереди: иначе шёлк и полоски
+        // Предпросмотр живёт только когда окно впереди: иначе полоски
         // крутятся в фоне и жгут процессор (замер: 19% в простое).
         let live = !reduceMotion && scenePhase == .active && controlActiveState == .key
         ZStack {
@@ -410,11 +421,10 @@ private struct CapsulePreview: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
             // Появляется и уходит так же, как настоящая капсула (PillPresence).
-            PillPresence(visible: state.showPill, animate: live) {
-                HStack(spacing: 10) {
+            PillPresence(visible: state.showPill) {
+                PillReadout(preview: true) {
                     Text("0:07")
-                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(Pill.text)
+                } bars: {
                     DemoBars(animated: live)
                 }
             }
@@ -445,7 +455,7 @@ private struct CapsulePreview: View {
 /// Волна для предпросмотра: те же полоски, что в капсуле, но без микрофона.
 private struct DemoBars: View {
     var animated: Bool
-    private let count = 14
+    private let count = 11
 
     var body: some View {
         TimelineView(.animation(minimumInterval: animated ? 1.0 / 24 : 3600)) { context in
@@ -462,7 +472,7 @@ private struct DemoBars: View {
                 }
             }
         }
-        .frame(width: CGFloat(count) * 2.5 + CGFloat(count - 1) * 2.5, height: 18)
+        .frame(width: CGFloat(count) * 2.5 + CGFloat(count - 1) * 2.5, height: 21)
         .mask {
             LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.3)],
                            startPoint: .leading, endPoint: .trailing)
@@ -476,7 +486,7 @@ private struct TextPane: View {
     @EnvironmentObject var state: AppState
 
     var body: some View {
-        SettingsGroup(title: "Чистка текста") {
+        SettingsGroup(title: "Чистка текста", symbol: "wand.and.stars") {
             SettingRow(title: "Слова-паразиты") {
                 SegmentedChoice(options: CleanupLevel.allCases.map { ($0, $0.title) }, selection: $state.cleanupLevel)
             }
@@ -513,14 +523,14 @@ private struct TextPane: View {
             .padding(.vertical, 14)
         }
 
-        SettingsGroup(title: "Замены",
+        SettingsGroup(title: "Замены", symbol: "arrow.left.arrow.right",
                footer: "По целым словам, без учёта регистра. Например, «флоу локал» → «Flow Local». Пустые пары не сохраняются.") {
             ReplacementsEditor()
                 .padding(.horizontal, 18)
                 .padding(.vertical, 14)
         }
 
-        SettingsGroup(title: "Что получится") {
+        SettingsGroup(title: "Что получится", symbol: "text.quote") {
             CleanupSample()
                 .padding(.horizontal, 18)
                 .padding(.vertical, 14)
@@ -621,15 +631,23 @@ private struct SystemPane: View {
     let actions: AppActions
     @State private var recordings = ""
     @State private var pendingDays: Int?
+    @State private var showCapsule = UserDefaults.standard.string(forKey: "settingsPane") == "capsule"
 
     var body: some View {
-        SettingsGroup(title: "Оформление") {
+        SettingsGroup(title: "Оформление", symbol: "circle.lefthalf.filled") {
             SettingRow(title: "Тема", detail: "Окно FlowLocal. Капсула записи всегда чёрная.") {
                 SegmentedChoice(options: AppAppearance.allCases.map { ($0, $0.title) }, selection: $state.appearance)
             }
         }
 
-        SettingsGroup(title: "Запуск и значки",
+        DisclosureGroup(isExpanded: $showCapsule) {
+            VStack(alignment: .leading, spacing: 16) { CapsulePane() }.padding(.top, 12)
+        } label: {
+            Label("Капсула записи", systemImage: "waveform")
+                .font(NLFont.ui(15, .medium)).foregroundStyle(NL.textPrimary)
+        }.nlCard(padding: 16)
+
+        SettingsGroup(title: "Запуск и значки", symbol: "dock.rectangle",
                footer: "Хотя бы один значок остаётся: без обоих до окна FlowLocal не добраться. Окно открывается и повторным запуском из Spotlight.") {
             ToggleRow(title: "Открывать при входе в систему",
                       detail: "Чтобы диктовка работала сразу после включения Мака.",
@@ -646,7 +664,7 @@ private struct SystemPane: View {
                 .disabled(state.showInDock && !state.showMenuBarIcon)
         }
 
-        SettingsGroup(title: "История") {
+        SettingsGroup(title: "История", symbol: "clock") {
             ToggleRow(title: "Сохранять звук диктовок",
                       detail: "Чтобы прослушать и распознать заново. Около 2 МБ в минуту.",
                       isOn: $state.saveAudio)
@@ -684,7 +702,7 @@ private struct SystemPane: View {
             Text("Они пропадут из истории вместе со звуком. Вернуть их будет нельзя.")
         }
 
-        SettingsGroup(title: "Разрешения",
+        SettingsGroup(title: "Разрешения", symbol: "lock.shield",
                footer: "Если FlowLocal уже есть в списке, а доступ не работает, удалите его из списка и добавьте снова.") {
             SettingRow(title: "Микрофон", detail: "Без него диктовка выключена.") {
                 HStack(spacing: 10) {
@@ -707,7 +725,7 @@ private struct SystemPane: View {
 
         UpdatesGroup()
 
-        SettingsGroup(title: "О программе") {
+        SettingsGroup(title: "О программе", symbol: "info.circle") {
             SettingRow(title: "FlowLocal \(AppInfo.version)",
                        detail: "Распознавание работает на этом Маке, без интернета.") {
                 HStack(spacing: 8) {
@@ -759,7 +777,7 @@ private struct UpdatesGroup: View {
     @ObservedObject private var updater = Updater.shared
 
     var body: some View {
-        SettingsGroup(title: "Обновления",
+        SettingsGroup(title: "Обновления", symbol: "arrow.down.circle",
                       footer: "Новые версии берутся из GitHub Releases. Приложение заменяется на месте и перезапускается — настройки, словарь и история остаются.") {
             ToggleRow(title: "Проверять автоматически",
                       detail: "Раз в сутки. Уходит только запрос к GitHub — без данных о вас.",
@@ -784,7 +802,7 @@ private struct UpdatesGroup: View {
                     }
                 }
             }
-            .animation(Motion.base, value: updater.state)
+            .motion(Motion.base, value: updater.state)
         }
     }
 

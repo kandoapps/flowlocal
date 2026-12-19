@@ -1,13 +1,10 @@
 import SwiftUI
 
-// «Обзор» - сетка карточек 2×2 (вариант B, 05.12): слова за период с
-// графиком по дням и ростом к прошлому периоду; скорость речи с линией по
-// дням; в каких приложениях диктуете; итог за всё время. У каждой карточки
-// одна мысль, и ничего не повторяет карточку недели в боковой панели.
 struct StatsView: View {
     @EnvironmentObject var state: AppState
     @State private var period: Period = .week
 
+    @State private var recap = false
     enum Period: Int, CaseIterable, Identifiable {
         case week = 7, month = 30, year = 365
         var id: Int { rawValue }
@@ -23,59 +20,74 @@ struct StatsView: View {
     var body: some View {
         let entries = state.recent(days: period.rawValue).filter { !$0.failed }
         let words = entries.reduce(0) { $0 + $1.words }
+        let active = Set(entries.map { Calendar.current.startOfDay(for: $0.date) }).count
+        let speed = Self.wpm(entries)
+        let series = speedSeries(entries)
         PageScroll {
-            HStack(alignment: .center, spacing: Space.s4) {
-                Text("Обзор")
-                    .nlDisplay(24, .medium)
-                    .foregroundStyle(NL.textPrimary)
-                Spacer(minLength: 0)
+            HStack {
+                PageTitle("Обзор")
+                Spacer()
                 PeriodSwitch(selection: $period)
             }
-            VStack(spacing: 14) {
-                RatioRow {
-                    wordsCard(words: words)
-                    speedCard(entries)
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Слов за \(period.rawValue) \(plural(period.rawValue, "день", "дня", "дней"))")
+                                .font(NLFont.ui(13, .medium)).foregroundStyle(.white.opacity(0.72))
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                Text(grouped(words)).nlDisplay(40).monospacedDigit().contentTransition(.numericText())
+                                if let delta = delta(words: words) {
+                                    Text(delta.text).font(NLFont.ui(14, .semibold))
+                                        .foregroundStyle(delta.up ? NL.spectrum[1] : .white.opacity(0.75))
+                                        .help("Изменение к предыдущему периоду")
+                                }
+                            }.lineLimit(1).minimumScaleFactor(0.65)
+                        }
+                        Spacer()
+                        Button { recap = true } label: {
+                            Label("Итоги месяца", systemImage: "calendar")
+                                .font(NLFont.ui(13, .medium)).padding(.horizontal, 14).padding(.vertical, 9)
+                                .background(.white.opacity(0.12), in: Capsule())
+                        }.buttonStyle(.plain)
+                    }
+                    ActivityCurve(days: chartDays, monthly: period == .year) { date in
+                        state.historyQuery = ""
+                        state.historyDay = date
+                        state.tab = .history
+                    }.id(period)
                 }
-                RatioRow {
-                    appsCard(entries)
-                    allTimeCard
-                }
+                .foregroundStyle(.white).padding(22)
+                .background(Color(red: 0.04, green: 0.043, blue: 0.055))
+                HStack(spacing: 14) {
+                    metric("Диктовки", grouped(entries.count))
+                    metric("Дни с записью", grouped(active))
+                    metric("Слов в минуту", speed > 0 ? grouped(speed) : "—")
+                        .overlay(alignment: .topTrailing) {
+                            if Set(series).count > 1 && speed < 1000 {
+                                Sparkline(values: series).frame(width: 38, height: 20)
+                            }
+                        }
+                    metric("Сэкономлено", "\(grouped(state.savedMinutes(days: period.rawValue))) мин")
+                        .help("При наборе 40 слов в минуту")
+                }.padding(20)
             }
-            Text("Сравнение — со скоростью набора 40 слов в минуту.")
-                .nlType(.caption)
-                .foregroundStyle(NL.textTertiary)
-                .padding(.horizontal, 4)
-        }
+            .background(NL.canvas).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(NL.border) }
+            .motion(Motion.moderate, value: words)
+            RatioRow {
+                appsCard(entries)
+                allTimeCard
+            }
+        }.sheet(isPresented: $recap) { MonthlyRecap(entries: state.history) }
     }
 
-    // MARK: Слова
-
-    private func wordsCard(words: Int) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            CardTitle("Слова")
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(grouped(words))
-                    .nlDisplay(30, .medium)
-                    .monospacedDigit()
-                    .foregroundStyle(NL.textPrimary)
-                    .contentTransition(.numericText())
-                if let delta = delta(words: words) {
-                    Text(delta.text)
-                        .font(NLFont.ui(13, .semibold))
-                        .foregroundStyle(delta.up ? NL.success : NL.textTertiary)
-                        .help("К предыдущим \(period.rawValue) \(plural(period.rawValue, "дню", "дням", "дням"))")
-                }
-            }
-            .padding(.top, 4)
-            BarChart(days: chartDays, monthly: period == .year) { day in
-                // Столбик дня - в историю этого дня.
-                state.historyDay = day
-                state.tab = .history
-            }
-            .padding(.top, 14)
-        }
-        .motion(Motion.slow, value: words)
-        .statCard()
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(value).nlDisplay(22).monospacedDigit().foregroundStyle(NL.textPrimary)
+                .contentTransition(.numericText())
+            Text(title).font(NLFont.ui(13)).foregroundStyle(NL.textSecondary)
+        }.lineLimit(1).minimumScaleFactor(0.75).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Рост к прошлому такому же периоду. Нет прошлого - нечего сравнивать.
@@ -97,42 +109,7 @@ struct StatsView: View {
             let month = cal.date(from: cal.dateComponents([.year, .month], from: day.date))!
             months[month, default: 0] += day.words
         }
-        let now = cal.date(from: cal.dateComponents([.year, .month], from: Date()))!
-        return (0..<12).reversed().map { back in
-            let month = cal.date(byAdding: .month, value: -back, to: now)!
-            return DayWords(date: month, words: months[month] ?? 0)
-        }
-    }
-
-    // MARK: Скорость
-
-    private func speedCard(_ entries: [Entry]) -> some View {
-        let wpm = Self.wpm(entries)
-        return VStack(alignment: .leading, spacing: 0) {
-            CardTitle("Скорость речи")
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(wpm > 0 ? "\(wpm)" : "—")
-                    .nlDisplay(30, .medium)
-                    .monospacedDigit()
-                    .foregroundStyle(NL.textPrimary)
-                    .contentTransition(.numericText())
-                if wpm > 0 {
-                    Text("сл/мин")
-                        .font(NLFont.ui(14, .medium))
-                        .foregroundStyle(NL.textSecondary)
-                }
-            }
-            .padding(.top, 4)
-            Text(ratioLine(wpm))
-                .font(NLFont.ui(12.5))
-                .foregroundStyle(NL.textTertiary)
-                .padding(.top, 2)
-            Spacer(minLength: 16)
-            Sparkline(values: speedSeries(entries))
-                .frame(height: 64)
-        }
-        .motion(Motion.slow, value: wpm)
-        .statCard()
+        return months.keys.sorted().map { DayWords(date: $0, words: months[$0] ?? 0) }
     }
 
     static func wpm(_ entries: [Entry]) -> Int {
@@ -141,14 +118,6 @@ struct StatsView: View {
         return minutes > 0.05 ? Int((Double(words) / minutes).rounded()) : 0
     }
 
-    private func ratioLine(_ wpm: Int) -> String {
-        guard wpm > 0 else { return "Надиктуйте пару фраз — и здесь появится скорость." }
-        let ratio = Double(wpm) / AppState.typingWPM
-        let text = ratio.formatted(.number.precision(.fractionLength(1)))
-        return "в \(text) раза быстрее клавиатуры"
-    }
-
-    /// Скорость по дням (за год - по месяцам), только где диктовали.
     private func speedSeries(_ entries: [Entry]) -> [Double] {
         let cal = Calendar.current
         var groups: [Date: [Entry]] = [:]
@@ -179,7 +148,7 @@ struct StatsView: View {
         let top = byApp.sorted { $0.value > $1.value }.prefix(4)
         let peak = max(1, top.first?.value ?? 1)
         return VStack(alignment: .leading, spacing: 12) {
-            CardTitle("Где диктую")
+            CardTitle("По приложениям")
             if top.isEmpty {
                 Text("Здесь появятся приложения, в которые вы диктуете.")
                     .font(NLFont.ui(13))
@@ -211,7 +180,7 @@ struct StatsView: View {
                 }
             }
         }
-        .animation(Motion.moderate, value: top.map(\.value))
+        .motion(Motion.moderate, value: top.map(\.value))
         .statCard()
     }
 
@@ -266,7 +235,7 @@ private struct CardTitle: View {
     init(_ text: String) { self.text = text }
     var body: some View {
         Text(text)
-            .font(NLFont.ui(12.5, .medium))
+            .font(NLFont.ui(14, .medium))
             .foregroundStyle(NL.textTertiary)
     }
 }
@@ -280,9 +249,9 @@ private extension View {
     }
 }
 
-/// Ряд из двух карточек 3:2 одной высоты - по высокой.
+/// Ряд из двух карточек с адаптивными пропорциями одной высоты - по высокой.
 private struct RatioRow: Layout {
-    var spacing: CGFloat = 14
+    var spacing: CGFloat = 16
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? 640
@@ -302,7 +271,8 @@ private struct RatioRow: Layout {
 
     private func widths(_ total: CGFloat) -> (CGFloat, CGFloat) {
         let free = max(0, total - spacing)
-        return (free * 0.6, free * 0.4)
+        let compact = max(205, free * 0.41)
+        return (free - compact, compact)
     }
 
     private func rowHeight(_ subviews: Subviews, _ a: CGFloat, _ b: CGFloat) -> CGFloat {
@@ -322,17 +292,25 @@ private struct Sparkline: View {
             let points = Self.points(values, in: geo.size)
             ZStack {
                 Path { path in
+                    guard let first = points.first, let last = points.last else { return }
+                    path.addLines(points)
+                    path.addLine(to: CGPoint(x: last.x, y: geo.size.height))
+                    path.addLine(to: CGPoint(x: first.x, y: geo.size.height))
+                    path.closeSubpath()
+                }
+                .fill(LinearGradient(colors: [NL.textInfo.opacity(0.36), .clear], startPoint: .top, endPoint: .bottom))
+                Path { path in
                     guard let first = points.first else { return }
                     path.move(to: first)
                     for point in points.dropFirst() { path.addLine(to: point) }
                 }
-                .stroke(NL.chartBarHover, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                .stroke(NL.textInfo, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                 if let last = points.last {
-                    Circle().fill(NL.chartBarHover).frame(width: 7, height: 7).position(last)
+                    Circle().fill(NL.textInfo).frame(width: 8, height: 8).position(last)
                 }
             }
         }
-        .animation(Motion.moderate, value: values)
+        .motion(Motion.moderate, value: values)
         .accessibilityHidden(true)
     }
 
@@ -352,115 +330,142 @@ private struct Sparkline: View {
     }
 }
 
-/// «Неделя / Месяц / Год» - сегменты «Шёлка».
+/// «Неделя / Месяц / Год» - сегменты Prisma.
 private struct PeriodSwitch: View {
     @Binding var selection: StatsView.Period
 
     var body: some View {
-        SilkSegmented(items: StatsView.Period.allCases, selection: $selection) { $0.title }
+        PrismaSegmented(items: StatsView.Period.allCases, selection: $selection) { $0.title }
     }
 }
 
-/// Слова по дням столбиками. Сегодня - цветом ink, остальные - line-soft,
-/// наведённый - кобальтом; над ним - число. Столбики вырастают при
-/// появлении один за другим.
-private struct BarChart: View {
+private struct ActivityCurve: View {
     let days: [DayWords]
-    /// Столбик = месяц (за год): подписи месяцами, щелчок никуда не ведёт.
-    var monthly = false
-    var open: (Date) -> Void = { _ in }
-    @State private var hovered: Date?
+    let monthly: Bool
+    let open: (Date) -> Void
+    @State private var hovered: Int?
     @State private var grown = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private let plot: CGFloat = 104
+    @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
-        let peak = max(1, days.map(\.words).max() ?? 1)
-        let dense = days.count > 12
-        VStack(spacing: 0) {
-            HStack(alignment: .bottom, spacing: dense ? 4 : monthly ? 6 : 14) {
-                ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
-                    let today = isCurrent(day.date)
-                    let isHovered = hovered == day.date
-                    let showValue = isHovered || (hovered == nil && today && day.words > 0)
-                    let height = day.words == 0 ? 3 : max(4, CGFloat(day.words) / CGFloat(peak) * plot)
-                    RoundedRectangle(cornerRadius: dense ? 3 : 7, style: .continuous)
-                        .fill(today ? NL.chartBarHover : isHovered ? NL.chartBarHover.opacity(0.45) : NL.chartBar)
-                        .frame(maxWidth: 44)
-                        .frame(height: grown ? height : 0)
-                        .overlay(alignment: .top) {
-                            Text(grouped(day.words))
-                                .font(NLFont.ui(12, .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(NL.textPrimary)
-                                .fixedSize()
-                                .offset(y: -20)
-                                .opacity(showValue ? 1 : 0)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .contentShape(Rectangle())
-                        .onHover { inside in
-                            if inside { hovered = day.date } else if hovered == day.date { hovered = nil }
-                        }
-                        .onTapGesture { if day.words > 0 && !monthly { open(day.date) } }
-                        .help(day.words > 0 && !monthly ? "Открыть диктовки этого дня" : "")
-                        .animation(reduceMotion ? nil : Motion.slow.delay(Double(index) * (dense ? 0.01 : 0.04)),
-                                   value: grown)
-                        .accessibilityElement()
-                        .accessibilityLabel("\(label(day.date, today: today)): \(wordsLabel(day.words))")
-                }
+        GeometryReader { geo in
+            let width = max(1, geo.size.width - 48)
+            let step = width / CGFloat(max(1, days.count - 1))
+            let peak = CGFloat(max(1, days.map(\.words).max() ?? 1))
+            let points = days.indices.map { i in
+                CGPoint(x: 24 + CGFloat(i) * step, y: 116 - CGFloat(days[i].words) / peak * 88)
             }
-            .frame(height: plot + 24)
-            .animation(Motion.moderate, value: days.map(\.words))
-            .animation(Motion.fast, value: hovered)
-            NL.border.frame(height: Stroke.line)
-            HStack(spacing: dense ? 4 : monthly ? 6 : 14) {
-                ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
-                    let today = isCurrent(day.date)
-                    Text(dense ? (index % 5 == 4 || today ? Self.dayNumber.string(from: day.date) : "")
-                               : label(day.date, today: today))
-                        .font(NLFont.ui(12, today ? .semibold : .medium))
-                        .foregroundStyle(today ? NL.textAccent : NL.textTertiary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: !monthly, vertical: false)
-                        .minimumScaleFactor(0.7)
-                        .frame(maxWidth: .infinity)
+            let line = Self.curve(points)
+            let gradient = LinearGradient(colors: NL.spectrum, startPoint: .leading, endPoint: .trailing)
+            ZStack(alignment: .topLeading) {
+                ForEach([28, 72, 116], id: \.self) { y in
+                    Rectangle().fill(.white.opacity(0.09)).frame(height: 1).offset(y: CGFloat(y))
                 }
+                if let first = points.first, let last = points.last {
+                    Path { area in
+                        area.addPath(line)
+                        area.addLine(to: CGPoint(x: last.x, y: 117))
+                        area.addLine(to: CGPoint(x: first.x, y: 117))
+                        area.closeSubpath()
+                    }.fill(gradient).mask(LinearGradient(colors: [.white.opacity(0.32), .clear], startPoint: .top, endPoint: .bottom))
+                    line.stroke(gradient, lineWidth: 6).blur(radius: 6).opacity(0.7)
+                    line.stroke(gradient, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                }
+                ForEach(days.indices, id: \.self) { i in
+                    let day = days[i]
+                    let pt = points[i]
+                    let selected = (hovered ?? days.count - 1) == i
+                    if days.count == 7 || selected {
+                        Circle().fill(.white).frame(width: selected ? 9 : 5, height: selected ? 9 : 5).position(pt)
+                    }
+                    if selected {
+                        Text(grouped(day.words)).font(NLFont.ui(12, .semibold))
+                            .fixedSize().position(x: pt.x, y: pt.y - 16)
+                    }
+                    if days.count == 7 || i == days.count - 1 || (i % (monthly ? 2 : 5) == 0 && i < days.count - 1) {
+                        Text(label(day.date)).font(NLFont.ui(12, .medium))
+                            .foregroundStyle(.white.opacity(selected ? 1 : 0.66))
+                            .fixedSize().position(x: pt.x, y: 139)
+                    }
+                    Color.clear.frame(width: min(step, 48), height: 148).contentShape(Rectangle())
+                        .onHover { on in
+                            if on { hovered = i } else if hovered == i { hovered = nil }
+                        }
+                        .onTapGesture { if !monthly && day.words > 0 { open(day.date) } }
+                        .help("\(label(day.date, full: true)) · \(wordsLabel(day.words))")
+                        .accessibilityElement().accessibilityLabel("\(label(day.date, full: true)), \(wordsLabel(day.words))")
+                        .position(x: pt.x, y: 74)
+                }
+            }.scaleEffect(x: 1, y: grown ? 1 : 0.85, anchor: .bottom).opacity(grown ? 1 : 0)
+        }.frame(height: 150)
+        .onAppear { withAnimation(reduce ? nil : Motion.moderate) { grown = true } }
+    }
+
+    private static func curve(_ points: [CGPoint]) -> Path {
+        Path { path in
+            guard let first = points.first else { return }
+            path.move(to: first)
+            for (a, b) in zip(points, points.dropFirst()) {
+                let x = (a.x + b.x) / 2
+                path.addCurve(to: b, control1: CGPoint(x: x, y: a.y), control2: CGPoint(x: x, y: b.y))
             }
-            .padding(.top, 10)
         }
-        .onAppear { grown = true }
     }
 
-    private static let weekday: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "ru_RU")
-        f.dateFormat = "EE"
-        return f
-    }()
-
-    private static let dayNumber: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "ru_RU")
-        f.dateFormat = "d"
-        return f
-    }()
-
-    private static let month: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "ru_RU")
-        f.dateFormat = "LLL"
-        return f
-    }()
-
-    private func isCurrent(_ date: Date) -> Bool {
-        monthly ? Calendar.current.isDate(date, equalTo: Date(), toGranularity: .month)
-                : Calendar.current.isDateInToday(date)
+    private func label(_ date: Date, full: Bool = false) -> String {
+        let ru = Locale(identifier: "ru_RU")
+        if monthly {
+            if full { return date.formatted(.dateTime.month(.wide).year().locale(ru)) }
+            return String(date.formatted(.dateTime.month(.abbreviated).locale(ru)).prefix(3)).capitalized
+        }
+        if full || days.count != 7 { return date.formatted(.dateTime.day().month(.abbreviated).locale(ru)) }
+        return Calendar.current.isDateInToday(date) ? "Сегодня" : date.formatted(.dateTime.weekday(.abbreviated).locale(ru)).capitalized
     }
+}
 
-    private func label(_ date: Date, today: Bool) -> String {
-        if monthly { return String(Self.month.string(from: date).replacingOccurrences(of: ".", with: "").prefix(3)).capitalized }
-        return today ? "Сегодня" : Self.weekday.string(from: date).capitalized
+private struct MonthlyRecap: View {
+    let entries: [Entry]
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.accessibilityReduceMotion) var reduced
+    @State private var grown = false
+    @State private var offset = 0
+
+    var body: some View {
+        let calendar = Calendar.current
+        let month = calendar.date(byAdding: .month, value: offset, to: Date()) ?? Date()
+        let records = entries.filter { !$0.failed && calendar.isDate($0.date, equalTo: month, toGranularity: .month) }
+        let daily = Dictionary(grouping: records) { calendar.component(.day, from: $0.date) }
+            .mapValues { $0.reduce(0) { $0 + $1.words } }
+        let days = calendar.range(of: .day, in: .month, for: month) ?? 1..<31
+        let top = daily.max { $0.value < $1.value }
+        let apps = Dictionary(grouping: records.compactMap(\.appName), by: { $0 })
+        VStack(alignment: .leading, spacing: 22) {
+            HStack {
+                Button { offset -= 1 } label: { Image(systemName: "chevron.left") }
+                Text(month.formatted(.dateTime.month(.wide).year().locale(Locale(identifier: "ru_RU"))))
+                    .nlDisplay(24)
+                Button { offset += 1 } label: { Image(systemName: "chevron.right") }.disabled(offset == 0)
+                Spacer()
+                Button("Готово") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+            Text(wordsLabel(daily.values.reduce(0, +))).nlDisplay(40).foregroundStyle(NL.textAccent)
+                .contentTransition(.numericText())
+            HStack(alignment: .bottom, spacing: 4) {
+                ForEach(days, id: \.self) { day in
+                    let count = daily[day, default: 0]
+                    Capsule().fill(count > 0 ? NL.accent : NL.border)
+                        .frame(height: grown ? 4 + 106 * CGFloat(count) / CGFloat(max(1, top?.value ?? 1)) : 4)
+                        .help("\(day) · \(wordsLabel(count))")
+                }
+            }.frame(height: 110, alignment: .bottom)
+            Text("Диктовок — \(records.count)   ·   Активных дней — \(daily.count)")
+            if let top { Text("Рекорд месяца — \(top.key)-го числа, \(wordsLabel(top.value))") }
+            if let app = apps.max(by: { $0.value.count < $1.value.count }) {
+                Label("Чаще всего — \(app.key)", systemImage: "star.fill").foregroundStyle(NL.textInfo)
+            }
+        }
+        .foregroundStyle(NL.textPrimary).padding(30).frame(width: 520)
+        .animation(reduced ? nil : .easeOut(duration: 0.45), value: offset)
+        .onAppear { withAnimation(reduced ? nil : .easeOut(duration: 0.6)) { grown = true } }
     }
 }

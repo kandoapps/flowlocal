@@ -29,6 +29,19 @@ Parakeet TDT 0.6b v2 для английского переспроса.
     <- {"event": "file_done", "id": 9, "text": "...", "sec": 74.2}   или "error": "..."
     -> {"cmd": "cancel_file", "id": 9}
 
+Разговор по собеседникам - тот же "file" с "speakers": 2 (сколько человек;
+0 - определить самим). Звонок в стерео, где у каждого свой канал, делится по
+каналам (wav тогда с -c 2), иначе по голосам (diarize.py). Сначала запись
+делится на реплики, потом реплики расшифровываются по очереди:
+
+    -> {"cmd": "file", "id": 9, "path": "/tmp/x.wav", "lang": "auto", "speakers": 2}
+    <- {"event": "file_speakers", "id": 9, "done": 0.4}                    деление идёт
+    <- {"event": "file_speakers", "id": 9, "mode": "channels"|"voices",
+        "speakers": 2, "turns": 48}                                         поделено
+    <- {"event": "file_segment", ..., "speaker": 1}                          собеседник с 1
+    <- {"event": "file_done", "id": 9, "text": "Собеседник 1: ...\n\nСобеседник 2: ...",
+        "turns": [{"speaker": 1, "start": 0.4, "end": 6.1, "text": "..."}, ...], "sec": 80.1}
+
     <- {"event": "ready", "model": "ru"|"en"}
     <- {"event": "error", "message": "..."}
 
@@ -37,6 +50,7 @@ Parakeet TDT 0.6b v2 для английского переспроса.
     PY="$HOME/Library/Application Support/FlowLocal/Python/bin/python3"
     "$PY" server.py --file запись.wav          целиком
     "$PY" server.py --stream-file запись.wav   как при диктовке, в реальном времени
+    "$PY" server.py --file звонок.wav --speakers 2   по собеседникам
 """
 
 import json
@@ -51,6 +65,7 @@ import wave
 import numpy as np
 
 import codemerge
+import diarize
 import langdetect
 
 SR = 16000
@@ -661,9 +676,14 @@ class Session:
 
 
 class FileJob:
-    """Расшифровка файла: позиция и куски с отметками времени."""
+    """Расшифровка файла: позиция и куски с отметками времени.
 
-    def __init__(self, fid: int, audio: np.ndarray, lang: str) -> None:
+    По собеседникам (speakers не None) - ещё реплики: пока их нет (деление
+    идёт в своём потоке), рабочий поток файл не берёт; потом идёт по
+    репликам, каждая - из своего канала, если звонок в стерео."""
+
+    def __init__(self, fid: int, audio: np.ndarray, lang: str,
+                 speakers: int | None = None, chans: np.ndarray | None = None) -> None:
         self.id = fid
         self.audio = audio
         self.lang = lang
@@ -671,6 +691,18 @@ class FileJob:
         self.parts: list[tuple[str, str, float, list[list]]] = []
         self.t0 = time.time()
         self.cancelled = False
+        self.speakers = speakers
+        self.chans = chans               # (n, 2), если реплики по каналам
+        self.turns: list[diarize.Turn] | None = None
+        self.turn_i = 0
+        self.in_turn = False
+        self.done = 0
+        self.turn_parts: list[tuple[str, str, float, list[list]]] = []
+        self.said: list[dict] = []       # готовые реплики
+
+    @property
+    def ready(self) -> bool:
+        return self.speakers is None or self.turns is not None
 
 
 class Engine:
@@ -682,6 +714,8 @@ class Engine:
         self.session: Session | None = None
         self.jobs: list[tuple[object, np.ndarray, str, float]] = []
         self.files: list[FileJob] = []
+        self.diar = None                 # модели разделения голосов, по первой просьбе
+        self.diar_lock = threading.Lock()
 
     # --- загрузка
 
@@ -745,10 +779,54 @@ class Engine:
                 self.session.cancelled = True
                 self.session = None
 
-    def add_file(self, fid: int, path: str, lang: str) -> None:
-        audio = read_wav(path)
+    def add_file(self, fid: int, path: str, lang: str, speakers: int | None = None) -> None:
+        if speakers is None:
+            audio = read_wav(path)
+            with self.cond:
+                self.files.append(FileJob(fid, audio, lang))
+                self.cond.notify()
+            return
+        chans = read_wav_channels(path)
+        audio = chans.mean(axis=1) if chans.shape[1] > 1 else chans[:, 0]
+        f = FileJob(fid, np.ascontiguousarray(audio), lang, max(0, speakers))
+        if diarize.distinct_channels(chans):
+            f.chans = np.ascontiguousarray(chans[:, :2])
         with self.cond:
-            self.files.append(FileJob(fid, audio, lang))
+            self.files.append(f)
+        threading.Thread(target=self._split, args=(f,), daemon=True).start()
+
+    def _split(self, f: FileJob) -> None:
+        """Деление на реплики - в своём потоке: на часовой записи это десятки
+        секунд, и диктовка всё это время не должна ждать."""
+        try:
+            if f.chans is not None:
+                turns, mode = diarize.stereo(f.chans, speech_segments), "channels"
+            else:
+                with self.diar_lock:
+                    if self.diar is None:
+                        self.diar = diarize.load(MODELS_DIR, 2)
+                last = [0.0]
+
+                def progress(x: float) -> None:
+                    if x - last[0] >= 0.05 and not f.cancelled:
+                        last[0] = x
+                        emit({"event": "file_speakers", "id": f.id, "done": round(x, 3)})
+
+                turns, mode = diarize.mono(self.diar, f.audio, f.speakers, progress), "voices"
+        except Exception as e:  # noqa: BLE001
+            log(f"разделение голосов: {type(e).__name__}: {e}")
+            with self.cond:
+                self.files = [x for x in self.files if x is not f]
+            if not f.cancelled:
+                emit({"event": "file_done", "id": f.id,
+                      "error": f"не удалось разделить голоса: {type(e).__name__}: {e}"})
+            return
+        if f.cancelled:
+            return
+        emit({"event": "file_speakers", "id": f.id, "mode": mode,
+              "speakers": len({t.speaker for t in turns}), "turns": len(turns)})
+        with self.cond:
+            f.turns = turns
             self.cond.notify()
 
     def cancel_file(self, fid: int) -> None:
@@ -757,6 +835,61 @@ class Engine:
                 if f.id == fid:
                     f.cancelled = True
             self.files = [f for f in self.files if f.id != fid]
+
+    def _turn_step(self, f: FileJob) -> None:
+        """Один кусок реплики: те же куски не длиннее MAX_FEED_SEC, но внутри
+        реплики. Стерео - из канала говорящего: там его голос чище всего."""
+        turns = f.turns or []
+        if f.turn_i >= len(turns):
+            self._turns_done(f)
+            return
+        t = turns[f.turn_i]
+        audio = f.chans[:, t.speaker] if f.chans is not None else f.audio
+        # Реплики по каналам могут перекрываться (перебили) - каждая с начала.
+        start = f.pos if f.in_turn else t.start
+        f.in_turn = True
+        limit = int(MAX_FEED_SEC * SR)
+        keep = int(KEEP_TAIL_SEC * SR)
+        if t.end - start > limit:
+            found = find_pause(audio[start:start + limit + keep], True)
+            cut = found[0] if found is not None else quietest(audio[start:start + limit])
+            cut = max(cut, WIN)
+            gap = found[1] if found is not None else 0.0
+        else:
+            cut, gap = t.end - start, 0.0
+        piece = np.ascontiguousarray(audio[start:start + cut])
+        text, got, conf = ("", "ru", [])
+        if piece.size >= SR // 20 and float(np.sqrt(np.mean(piece * piece))) > 1e-4:
+            text, got, conf = self.rec_piece(piece, f.lang, False)
+        if f.cancelled:
+            return
+        f.pos = start + cut
+        if text:
+            f.turn_parts.append((text, got, gap, conf))
+            emit({"event": "file_segment", "id": f.id, "start": round(start / SR, 2),
+                  "end": round(f.pos / SR, 2), "text": text, "lang": got,
+                  "speaker": t.speaker + 1})
+        if f.pos >= t.end:
+            said = join_parts((x, g) for x, _, g, _ in f.turn_parts)
+            if said:
+                f.parts.extend(f.turn_parts)
+                f.said.append({"speaker": t.speaker + 1, "start": round(t.start / SR, 2),
+                               "end": round(t.end / SR, 2), "text": said})
+            f.turn_parts = []
+            f.turn_i += 1
+            f.in_turn = False
+        f.done = max(f.done, f.pos)
+        emit({"event": "file_progress", "id": f.id, "done": round(f.done / SR, 2),
+              "total": round(f.audio.size / SR, 2)})
+        if f.turn_i >= len(turns):
+            self._turns_done(f)
+
+    def _turns_done(self, f: FileJob) -> None:
+        emit({"event": "file_done", "id": f.id, "text": dialogue_text(f.said), "turns": f.said,
+              "lang": majority(f.parts) if f.parts else "ru",
+              "sec": round(time.time() - f.t0, 2)})
+        with self.cond:
+            self.files = [x for x in self.files if x is not f]
 
     def _file_step(self, f: FileJob) -> None:
         """Один кусок файла - как в segmented: не длиннее MAX_FEED_SEC, рез
@@ -866,7 +999,7 @@ class Engine:
 
     def _has_work(self) -> bool:
         s = self.session
-        return (bool(self.jobs) or (s is None and bool(self.files))
+        return (bool(self.jobs) or (s is None and any(f.ready for f in self.files))
                 or (s is not None and (s.finishing or s.size - s.tried_at >= int(TICK * SR))))
 
     def worker(self) -> None:
@@ -879,7 +1012,8 @@ class Engine:
                     job = self.jobs.pop(0)
                 # Файл - только пока никто не диктует: кусок короткий, и
                 # новая запись ждёт не дольше одного куска.
-                fjob = self.files[0] if s is None and job is None and self.files else None
+                fjob = (next((f for f in self.files if f.ready), None)
+                        if s is None and job is None else None)
             try:
                 if s is not None and s.finishing:
                     self._finish(s)
@@ -888,7 +1022,10 @@ class Engine:
                 elif s is not None and not s.cancelled:
                     self._stream(s)
                 elif fjob is not None:
-                    self._file_step(fjob)
+                    if fjob.speakers is None:
+                        self._file_step(fjob)
+                    else:
+                        self._turn_step(fjob)
             except Exception as e:  # noqa: BLE001 - рабочий поток не должен умирать
                 log(f"ошибка распознавания: {type(e).__name__}: {e}")
                 if s is not None and s.finishing:
@@ -1094,7 +1231,9 @@ def serve() -> None:
                 eng.cancel(int(req["id"]))
             elif cmd == "file":
                 try:
-                    eng.add_file(int(req["id"]), str(req["path"]), str(req.get("lang", "auto")))
+                    spk = req.get("speakers")
+                    eng.add_file(int(req["id"]), str(req["path"]), str(req.get("lang", "auto")),
+                                 None if spk is None else int(spk))
                 except (OSError, EOFError, SystemExit, wave.Error) as e:
                     emit({"event": "file_done", "id": req.get("id"), "error": f"файл не прочитался: {e}"})
             elif cmd == "cancel_file":
@@ -1112,14 +1251,30 @@ def serve() -> None:
 
 # --- проверка без приложения -------------------------------------------------
 
-def read_wav(path: str) -> np.ndarray:
+def read_wav_channels(path: str) -> np.ndarray:
+    """wav 16 кГц 16 бит - массив (сэмплы, каналы)."""
     with wave.open(path) as w:
         if w.getframerate() != SR or w.getsampwidth() != 2:
             raise SystemExit("нужен wav 16 кГц 16 бит: afconvert -f WAVE -d LEI16@16000 -c 1 in out.wav")
         data = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2")
-        if w.getnchannels() > 1:
-            data = data.reshape(-1, w.getnchannels()).mean(axis=1)
+        data = data.reshape(-1, w.getnchannels())
     return data.astype(np.float32) / 32768.0
+
+
+def read_wav(path: str) -> np.ndarray:
+    chans = read_wav_channels(path)
+    return chans.mean(axis=1) if chans.shape[1] > 1 else np.ascontiguousarray(chans[:, 0])
+
+
+def dialogue_text(said: list[dict]) -> str:
+    """Реплики подряд одного собеседника - одним абзацем, смена - новый абзац."""
+    out: list[tuple[int, list[str]]] = []
+    for r in said:
+        if out and out[-1][0] == r["speaker"]:
+            out[-1][1].append(r["text"])
+        else:
+            out.append((r["speaker"], [r["text"]]))
+    return "\n\n".join(f"{diarize.label(k - 1)}: {' '.join(ts)}" for k, ts in out)
 
 
 def main() -> None:
@@ -1128,11 +1283,23 @@ def main() -> None:
         i = sys.argv.index("--lang")
         lang = sys.argv[i + 1]
         del sys.argv[i:i + 2]
+    speakers = None
+    if "--speakers" in sys.argv:
+        i = sys.argv.index("--speakers")
+        speakers = int(sys.argv[i + 1])
+        del sys.argv[i:i + 2]
     if len(sys.argv) >= 3 and sys.argv[1] in ("--file", "--stream-file"):
         eng = Engine()
         eng.ru = load(RU_MODEL)
         eng.en = load(EN_MODEL)
         eng.load_vad_model()
+        if sys.argv[1] == "--file" and speakers is not None:
+            # Как в приложении: событиями, с репликами в конце.
+            threading.Thread(target=eng.worker, daemon=True).start()
+            eng.add_file(1, sys.argv[2], lang, speakers)
+            while eng.files:
+                time.sleep(0.05)
+            return
         audio = read_wav(sys.argv[2])
         if sys.argv[1] == "--file":
             t0 = time.time()

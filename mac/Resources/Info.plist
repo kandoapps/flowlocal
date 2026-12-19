@@ -19,9 +19,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>3.5</string>
+	<string>3.6</string>
 	<key>CFBundleVersion</key>
-	<string>10</string>
+	<string>11</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>
@@ -30,7 +30,9 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Roman Kandeev</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Запись звука приложений для расшифровки встречи по вашей команде.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Flow Local слушает микрофон, только пока идёт диктовка. Звук не покидает этот Mac.</string>
+	<string>FlowLocal использует микрофон для диктовки и записи встреч. Звук обрабатывается на этом Mac.</string>
 </dict>
 </plist>

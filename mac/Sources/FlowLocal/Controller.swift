@@ -22,6 +22,13 @@ final class Controller {
     // Номер текущей диктовки. Ответ с чужим номером - устаревший: пришёл,
     // когда человек уже начал новую запись или отменил эту.
     private var session = 0
+    private var meter = SpeechMeter()
+    private var pausedAt: Date?
+    private var sourcePID: pid_t?
+    private var miniSession = false
+    private var prefs: UserDefaults { .standard }
+    private func enabled(_ key: String) -> Bool { prefs.object(forKey: key) as? Bool ?? true }
+
     private var pressedAt: Date?
     private var hideWork: DispatchWorkItem?
     private var tick: Timer?
@@ -55,6 +62,10 @@ final class Controller {
     }
 
     func start() {
+        MiniEditor.shared.dictate = { [weak self] in self?.toggleDictation() }
+        pill.onPause = { [weak self] in self?.togglePause() }
+        pill.onCancel = { [weak self] in self?.cancelDictation() }
+        pill.onFinish = { [weak self] in self?.finish() }
         recorder.onLevel = { rms in
             DispatchQueue.main.async { LevelStore.shared.push(rms: rms) }
         }
@@ -154,8 +165,8 @@ final class Controller {
             Log.write("распознавание: \(msg)")
             lastBackendError = msg
             if state.backend != .ready { state.backend = .failed(msg) }
-        case let .fileSegment(id, start, end, text):
-            Transcriptions.shared.segment(job: id, start: start, end: end, text: text)
+        case let .fileSegment(id, start, end, text, speaker):
+            Transcriptions.shared.segment(job: id, start: start, end: end, text: text, speaker: speaker)
         case let .fileProgress(id, done, total):
             Transcriptions.shared.progress(job: id, done: done, total: total)
         case let .fileDone(id, text, lang, sec, error):
@@ -239,19 +250,32 @@ final class Controller {
             ? (nil, nil) : (front?.bundleIdentifier, front?.localizedName)
         // Сначала - что запись идёт: капсула показывается сразу по нажатию,
         // а не после того, как поднимется микрофон (на Bluetooth это заметно).
+        sourcePID = front?.processIdentifier
+        miniSession = MiniEditor.shared.isKey
         session = backend.newID()
         let id = session
+        meter = SpeechMeter()
+        if enabled("adaptVoice"), let previous = prefs.object(forKey: "voiceAmplitude") as? Double {
+            meter.voice = Float(previous)
+        }
+        state.paused = false
+        pausedAt = nil
         pressedAt = Date()
         releasedTicks = 0
         liveFinal = ("", "")
         LiveWords.shared.reset()
         LevelStore.shared.reset()
-        context = (id, [])
+        var remembered: [String] = []
+        if prefs.bool(forKey: "contextMemory"), let app = target.id, !state.tutorialPractice {
+            let recent = state.history.lazy.filter { $0.appID == app && !$0.failed }.prefix(12)
+            remembered = ScreenContext.terms(in: recent.map(\.text).joined(separator: " "), skip: state.vocabulary)
+        }
+        context = (id, remembered)
         // Своё окно и обучение - читать нечего.
         if state.useScreenContext, target.id != nil, !state.tutorialPractice {
             ScreenContext.capture(skip: state.vocabulary) { [weak self] terms in
                 guard let self, self.context.session == id, !terms.isEmpty else { return }
-                self.context.terms = terms
+                self.context.terms = Array((terms + self.context.terms).prefix(ScreenContext.maxTerms))
                 Log.write("контекст с экрана: \(terms.count) терминов")
             }
         }
@@ -275,7 +299,6 @@ final class Controller {
 
     private func openMicrophone(_ id: Int) {
         recorder.deviceUID = state.micUID
-        recorder.whisper = state.whisperMode
         let t0 = Date()
         do {
             try recorder.start()
@@ -302,8 +325,13 @@ final class Controller {
 
     private func onTick() {
         guard case let .recording(since, locked) = state.phase else { return }
+        guard !state.paused else { return }
         recorder.checkAlive()
-        backend.audio(session, recorder.drain())
+        guard state.isRecording else { return }
+        let chunk = recorder.drain()
+        meter.feed(chunk)
+        backend.audio(session, chunk)
+        if locked && prefs.bool(forKey: "endOnSilence") && meter.ended { finish(); return }
         if Date().timeIntervalSince(since) > maxRecordSec {
             Log.write("запись упёрлась в предел \(Int(maxRecordSec)) с")
             finish()
@@ -334,10 +362,26 @@ final class Controller {
         return f
     }
 
+    private func togglePause() {
+        guard case let .recording(since, locked) = state.phase else { return }
+        if let pausedAt {
+            state.phase = .recording(since: since.addingTimeInterval(Date().timeIntervalSince(pausedAt)), locked: locked)
+            self.pausedAt = nil
+            state.paused = false
+        } else {
+            pausedAt = Date()
+            state.paused = true
+            LevelStore.shared.reset()
+        }
+        recorder.setPaused(state.paused)
+    }
+
     private func stopRecording() -> (all: [Float], rest: [Float]) {
         HotkeyCenter.shared.unregister(id: escapeID)
         tick?.invalidate()
         tick = nil
+        state.paused = false
+        pausedAt = nil
         return recorder.stop()
     }
 
@@ -380,7 +424,8 @@ final class Controller {
     /// В приложениях со стилем «Код» - две модели вперемешку (backend
     /// codemerge.py): английские имена и русские слова-знаки в одной фразе.
     private func recognitionLang(for appID: String?) -> String {
-        state.style(for: appID) == .code ? "code" : state.langMode.rawValue
+        if state.style(for: appID) == .code || (state.langMode == .auto && prefs.bool(forKey: "mixedSpeech")) { return "code" }
+        return state.langMode.rawValue
     }
 
     private func finish() {
@@ -397,6 +442,10 @@ final class Controller {
             pill.dismiss()
             flash(.failed("Слишком короткая запись"), hideAfter: 1.5)
             return
+        }
+        if meter.spoken && enabled("adaptVoice") {
+            let old = prefs.object(forKey: "voiceAmplitude") as? Double ?? 0.06
+            prefs.set(0.75 * old + 0.25 * Double(min(0.16, max(0.01, meter.voice))), forKey: "voiceAmplitude")
         }
         state.recordSeconds = seconds
         state.phase = .processing
@@ -511,17 +560,59 @@ final class Controller {
             flash(.failed(entry.audio != nil ? "Речь не распознана. Запись в истории" : "Речь не распознана"))
             return
         }
+        if !state.tutorialPractice && !miniSession {
+            if enabled("voiceCommands"), let cmd = VoiceIntent.parse(r.text) {
+                execute(cmd)
+                return
+            }
+            if let job = LocalWriting.Job(rawValue: prefs.string(forKey: "writingMode") ?? ""),
+               [.clean, .english, .russian].contains(job), state.style(for: entry.appID) != .code {
+                let id = session
+                let original = entry
+                let focus = FocusedText.read()
+                MediaPause.end()
+                LocalWriting.run(job, text) { [weak self] result in
+                    guard let self, id == self.session, self.state.phase == .processing else { return }
+                    switch result {
+                    case .failure(let error):
+                        self.state.add(original)
+                        self.flash(.failed(error.localizedDescription), hideAfter: 5)
+                    case .success(let output):
+                        var updated = original
+                        updated.raw = original.raw ?? original.text
+                        updated.text = output
+                        updated.words = Entry.count(output)
+                        updated.uncertain = nil
+                        if job == .english { updated.lang = "en" }
+                        if job == .russian { updated.lang = "ru" }
+                        let same = self.sameTarget && (focus?.unchanged ?? true)
+                        self.commit(updated, mayInsert: same, learn: false)
+                    }
+                }
+                return
+            }
+        }
+        commit(entry, mayInsert: true, learn: true)
+    }
+
+    private func commit(_ entry: Entry, mayInsert: Bool, learn: Bool) {
+        let text = entry.text
         state.add(entry)
+        if miniSession {
+            MiniEditor.shared.append(text)
+            flash(.done("Добавлено в редактор"))
+            return
+        }
         // Проба в обучении: текст показывает само окно обучения, вставлять некуда.
         guard !state.tutorialPractice else {
             flash(.done("\(wordsLabel(entry.words))"), hideAfter: 1)
             return
         }
-        guard state.insertAutomatically else {
+        guard state.insertAutomatically && mayInsert else {
             flash(.done("\(wordsLabel(entry.words)) в истории"), hideAfter: 1.5)
             return
         }
-        insert(text, words: wordsLabel(entry.words), style: state.style(for: entry.appID), learn: true)
+        insert(text, words: wordsLabel(entry.words), style: state.style(for: entry.appID), learn: learn)
     }
 
     /// «Вставить» из истории: прячем окно - фокус возвращается туда, где
@@ -611,6 +702,7 @@ final class Controller {
                        conf: [WordConfidence] = [], context: [String] = []) {
         let raw = recognized.trimmingCharacters(in: .whitespacesAndNewlines)
         let clean = state.process(raw, style: state.style(for: entry.appID), conf: conf, context: context)
+        entry.uncertain = conf.filter { $0.value < -0.42 && $0.word.count > 1 }.map(\.word)
         entry.text = clean
         entry.raw = clean == raw ? nil : raw
         entry.words = Entry.count(clean)
@@ -676,8 +768,23 @@ final class Controller {
 
 /// Звуки начала и конца записи: загружаются один раз, а не на каждой диктовке.
 private enum Sounds {
-    static let start = NSSound(named: "Tink")
-    static let stop = NSSound(named: "Pop")
+    static let start = tone([587.33, 880, 1174.66])
+    static let stop = tone([880, 659.25, 440])
+    private static func tone(_ notes: [Double]) -> NSSound? {
+        var data = Transcriptions.wavHeader(bytes: 8000)
+        for i in 0..<4000 {
+            var x = 0.0
+            for (index, note) in notes.enumerated() {
+                let t = Double(i) / 16000 - Double(index) * 0.037
+                if t > 0 {
+                    x += sin(2 * .pi * note * t) * exp(-32 * t) * min(1, 220 * t)
+                }
+            }
+            var sample = Int16(x * 4200).littleEndian
+            data.append(Data(bytes: &sample, count: 2))
+        }
+        return NSSound(data: data)
+    }
 }
 
 /// Прослушать запись из истории. NSSound хватает: WAV свой, короткий путь.
@@ -701,5 +808,64 @@ final class Player: NSObject, NSSoundDelegate {
     func sound(_ sound: NSSound, didFinishPlaying flag: Bool) {
         self.sound = nil
         DispatchQueue.main.async { self.onEnd?() }
+    }
+}
+
+private extension Controller {
+    var sameTarget: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == sourcePID }
+
+    func execute(_ intent: VoiceIntent) {
+        MediaPause.end()
+        guard sameTarget, let field = FocusedText.read(), field.pid == sourcePID else {
+            flash(.failed("Нужно доступное текстовое поле в исходном окне"))
+            return
+        }
+        switch intent {
+        case .paragraph, .list:
+            let text = intent == .paragraph ? "\n\n" : "\n• "
+            flash(field.replace(text) ? .done("Вставлено") : .failed("Это поле не поддерживает замену"))
+        case .edit(let job):
+            guard !field.selection.isEmpty else { flash(.failed("Сначала выделите текст")); return }
+            let id = session
+            LocalWriting.run(job, field.selection) { [weak self] result in
+                guard let self, self.session == id, self.state.phase == .processing else { return }
+                switch result {
+                case .failure(let error): self.flash(.failed(error.localizedDescription), hideAfter: 5)
+                case .success(let text):
+                    if self.sameTarget && field.replace(text) { self.flash(.done("Готово")) }
+                    else {
+                        self.flash(.failed("Поле изменилось. Результат в мини-редакторе"), hideAfter: 4)
+                        MiniEditor.shared.show(self.state, text: text)
+                    }
+                }
+            }
+        case .removeSentence, .send:
+            let alert = NSAlert()
+            let send = intent == .send
+            alert.messageText = send ? "Отправить текст в приложении «\(target.name ?? "текущее окно")»?" : "Удалить последнее предложение перед курсором?"
+            alert.informativeText = send ? "FlowLocal нажмёт Return в исходном поле." : "Это изменит текст в исходном поле."
+            alert.addButton(withTitle: "Отмена")
+            alert.addButton(withTitle: send ? "Отправить" : "Удалить")
+            let original = NSRunningApplication(processIdentifier: field.pid)
+            NSApp.activate(ignoringOtherApps: true)
+            let ok = alert.runModal() == .alertSecondButtonReturn
+            original?.activate()
+            guard ok else { cancelProcessing(); return }
+            let id = session
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                guard let self, self.session == id else { return }
+                guard self.sameTarget, field.unchanged else { self.flash(.failed("Поле изменилось")); return }
+                if send {
+                    for down in [true, false] {
+                        let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Return), keyDown: down)
+                        event?.flags = []
+                        event?.postToPid(field.pid)
+                    }
+                    self.flash(.done("Нажата клавиша Return"))
+                } else {
+                    self.flash(field.removeSentence() ? .done("Предложение удалено") : .failed("Поставьте курсор после предложения"))
+                }
+            }
+        }
     }
 }

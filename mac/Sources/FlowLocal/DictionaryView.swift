@@ -6,23 +6,38 @@ import SwiftUI
 // поле, куда легла диктовка.
 struct DictionaryView: View {
     @EnvironmentObject var state: AppState
+    private enum Page { case terms, snippets, corrections }
+    @State private var page: Page = .terms
+    @State private var snippetKey = ""
+    @State private var snippetText = ""
     @State private var draft = ""
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
         PageScroll {
-            VStack(alignment: .leading, spacing: Space.s2) {
+            HStack {
                 PageTitle("Словарь")
-                Text("Имена, названия и термины, которые модель пишет неправильно. Похожее на слух слово заменится на то, как оно записано здесь: «гитхаб» → GitHub, «клод» → Claude.")
-                    .font(NLFont.ui(14.5))
-                    .lineSpacing(3)
-                    .foregroundStyle(NL.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button { state.tab = .style } label: { Label("Стиль", systemImage: "textformat") }
+                    .nlButton(.secondary, .sm).help("Стиль для приложений (⌘4)")
             }
-            terms
-            screen
-            SnippetsSection()
-            learned
+            PrismaTabs(items: [(.terms, "Термины · \(state.vocabulary.count)", "character.book.closed"),
+                               (.snippets, "Заготовки · \(state.snippets.count)", "text.badge.plus"),
+                               (.corrections, "Исправления · \(state.corrections.count)", "pencil.line")],
+                       selection: $page)
+            Group {
+                switch page {
+                case .terms:
+                    terms.nlCard(padding: 20)
+                    screen
+                case .snippets:
+                    SnippetsSection(trigger: $snippetKey, text: $snippetText).nlCard(padding: 20)
+                case .corrections:
+                    learned
+                }
+            }
+            .id(page)
+            .modifier(PageAppear())
         }
     }
 
@@ -37,6 +52,10 @@ struct DictionaryView: View {
 
     private var terms: some View {
         VStack(alignment: .leading, spacing: 14) {
+            SectionHeading("Имена и термины")
+            Text("Пишите так, как слово должно выглядеть в тексте. Несколько слов можно добавить через запятую.")
+                .font(NLFont.ui(14)).foregroundStyle(NL.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 TextField("", text: $draft, prompt: Text("Добавить слово или название").foregroundColor(NL.textPlaceholder))
                     .textFieldStyle(.plain)
@@ -45,15 +64,15 @@ struct DictionaryView: View {
                     .focused($fieldFocused)
                     .onSubmit(add)
                     .padding(.horizontal, 16)
-                    .frame(height: 40)
-                    .silkField(fieldFocused)
-                    .animation(Motion.base, value: fieldFocused)
+                    .frame(height: 48)
+                    .prismaField(fieldFocused)
+                    .motion(Motion.base, value: fieldFocused)
                 Button("Добавить", action: add)
                     .buttonStyle(InkButtonStyle())
                     .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             if state.vocabulary.isEmpty {
-                Text("Пока пусто. Добавьте имена коллег, названия проектов и сервисов — всё, что модель пишет по-своему.")
+                Text("Например, «гитхаб» → GitHub или «клод» → Claude.")
                     .font(NLFont.ui(13))
                     .foregroundStyle(NL.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -131,11 +150,11 @@ private struct TermChip: View {
         }
         .padding(.leading, 12)
         .padding(.trailing, 10)
-        .frame(height: 30)
-        .background(NL.surface, in: Capsule())
+        .frame(height: 34)
+        .background(NL.accentSubtle, in: Capsule())
         .overlay { Capsule().strokeBorder(hover ? NL.borderHover : NL.border, lineWidth: Stroke.line) }
         .onHover { hover = $0 }
-        .animation(Motion.fast, value: hover)
+        .motion(Motion.fast, value: hover)
     }
 }
 
@@ -181,15 +200,15 @@ private struct CorrectionRow: View {
         .frame(height: 48)
         .background(hover ? NL.rowHover : .clear)
         .onHover { hover = $0 }
-        .animation(Motion.fast, value: hover)
+        .motion(Motion.fast, value: hover)
     }
 }
 
 /// «Заготовки»: сказали фразу - вставился готовый текст (Snippets.swift).
 private struct SnippetsSection: View {
     @EnvironmentObject var state: AppState
-    @State private var trigger = ""
-    @State private var text = ""
+    @Binding var trigger: String
+    @Binding var text: String
     @FocusState private var focus: Field?
 
     private enum Field { case trigger, text }
@@ -210,13 +229,13 @@ private struct SnippetsSection: View {
                     .focused($focus, equals: .trigger)
                     .onSubmit { focus = .text }
                     .padding(.horizontal, 16)
-                    .frame(height: 40)
-                    .silkField(focus == .trigger)
-                    .frame(width: 200)
+                    .frame(height: 48)
+                    .prismaField(focus == .trigger)
+                    .frame(minWidth: 116, maxWidth: 200)
                 Image(systemName: "arrow.right")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(NL.textQuaternary)
-                    .frame(height: 40)
+                    .frame(height: 48)
                 TextField("", text: $text, prompt: Text("Что вставить").foregroundColor(NL.textPlaceholder), axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(NLFont.ui(14))
@@ -226,12 +245,12 @@ private struct SnippetsSection: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 11)
                     .frame(minHeight: 40)
-                    .silkField(focus == .text)
+                    .prismaField(focus == .text)
                 Button("Добавить", action: add)
                     .buttonStyle(InkButtonStyle())
                     .disabled(!canAdd)
             }
-            .animation(Motion.base, value: focus)
+            .motion(Motion.base, value: focus)
             VStack(spacing: 0) {
                 ForEach(state.snippets) { item in
                     SnippetRow(item: item) {
@@ -309,6 +328,6 @@ private struct SnippetRow: View {
         .padding(.vertical, 14)
         .background(hover ? NL.rowHover : .clear)
         .onHover { hover = $0 }
-        .animation(Motion.fast, value: hover)
+        .motion(Motion.fast, value: hover)
     }
 }

@@ -178,6 +178,8 @@ struct Entry: Identifiable, Codable, Equatable {
     var appID: String?
     var appName: String?
     /// Перераспознали - в записи тишина: распознавать нечего.
+    var favorite: Bool?
+    var uncertain: [String]?
     var silent: Bool?
 
     init(id: UUID = UUID(), text: String, lang: String, date: Date = Date(), seconds: Double,
@@ -210,6 +212,8 @@ struct Entry: Identifiable, Codable, Equatable {
         raw = try c.decodeIfPresent(String.self, forKey: .raw)
         appID = try c.decodeIfPresent(String.self, forKey: .appID)
         appName = try c.decodeIfPresent(String.self, forKey: .appName)
+        favorite = try c.decodeIfPresent(Bool.self, forKey: .favorite)
+        uncertain = try c.decodeIfPresent([String].self, forKey: .uncertain)
         silent = try c.decodeIfPresent(Bool.self, forKey: .silent)
     }
 }
@@ -322,6 +326,7 @@ final class AppState: ObservableObject {
 
     // Живая расшифровка и счёт слов - в LiveWords: каждый кусок разбора
     // перерисовывал бы отсюда всё окно вместе с лентой.
+    @Published var paused = false
     @Published var recordSeconds: Double = 0
 
     // Что сейчас играет и что распознаётся заново - для кнопок в истории.
@@ -417,10 +422,6 @@ final class AppState: ObservableObject {
         didSet { UserDefaults.standard.set(Replacement.pairs(replacements), forKey: "replacements") }
     }
 
-    /// Режим шёпота: тихая речь усиливается до разбора.
-    @Published var whisperMode: Bool {
-        didSet { UserDefaults.standard.set(whisperMode, forKey: "whisperMode") }
-    }
     /// Стиль текста по приложениям - настраивается в окне, во вкладке «Стиль».
     @Published var appStyles: [AppStyleRule] {
         didSet { Self.save(appStyles, "appStyles") }
@@ -515,6 +516,7 @@ final class AppState: ObservableObject {
         guard edited != entry.text else { return }
         if learnFromEdits, !entry.failed { addCorrections(Vocabulary.learn(original: entry.text, edited: edited)) }
         var e = entry
+        e.uncertain = nil
         e.text = edited
         e.words = Entry.count(edited)
         e.failed = edited.isEmpty
@@ -578,7 +580,6 @@ final class AppState: ObservableObject {
         trailingPeriod = d.object(forKey: "trailingPeriod") as? Bool ?? true
         customFillers = d.string(forKey: "customFillers") ?? ""
         replacements = Replacement.load(d.object(forKey: "replacements")) ?? []
-        whisperMode = d.bool(forKey: "whisperMode")
         vocabulary = d.stringArray(forKey: "vocabulary") ?? []
         corrections = Self.load([Vocabulary.Correction].self, "learnedCorrections") ?? []
         learnFromEdits = d.object(forKey: "learnFromEdits") as? Bool ?? true
@@ -706,6 +707,12 @@ final class AppState: ObservableObject {
                 history[i].audio = nil
             }
         }
+        saveHistory()
+    }
+
+    func toggleFavorite(_ id: UUID) {
+        guard let i = history.firstIndex(where: { $0.id == id }) else { return }
+        history[i].favorite = history[i].favorite != true
         saveHistory()
     }
 

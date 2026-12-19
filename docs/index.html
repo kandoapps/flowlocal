@@ -327,7 +327,7 @@ footer a { text-decoration: none; } footer a:hover { color: var(--text); }
         <a class="btn" href="https://github.com/kandoapps/flowlocal/releases/latest" data-download>Скачать для macOS</a>
         <a class="btn ghost" href="https://github.com/kandoapps/flowlocal">Исходный код</a>
       </div>
-      <p class="note"><span data-version>Версия 3.4 · </span>Бесплатно · MIT · macOS 14+ · Apple Silicon и Intel</p>
+      <p class="note"><span data-version>Версия 3.6 · </span>Бесплатно · MIT · macOS 14+ · Apple Silicon и Intel</p>
     </div>
 
     <div class="stage">
@@ -394,7 +394,7 @@ footer a { text-decoration: none; } footer a:hover { color: var(--text); }
     <div>
       <h2>Пишет так, как написали бы вы сами</h2>
       <p>Приложение узнаётся по тому окну, которое было впереди. В мессенджере короткая реплика идёт по-разговорному, с маленькой буквы и без точки, а от двух предложений — обычным текстом. В почте — строго. В коде — как сказано.</p>
-      <p>Для каждого приложения стиль выбирается во вкладке «Стиль».</p>
+      <p>Для каждого приложения стиль выбирается в разделе «Словарь → Стиль».</p>
     </div>
     <div class="card">
       <h4>Один и тот же голос — четыре стиля</h4>
@@ -467,7 +467,7 @@ footer a { text-decoration: none; } footer a:hover { color: var(--text); }
   <div class="wrap two top">
     <div>
       <h2>Шёпотом и без лишних следов</h2>
-      <p>В опенспейсе, ночью, в поезде. Режим шёпота поднимает чувствительность микрофона на время записи и возвращает как было. Включается в сайдбаре или <kbd>⌥</kbd><kbd>⌘</kbd><kbd>W</kbd>.</p>
+      <p>В опенспейсе, ночью, в поезде. Режим шёпота поднимает чувствительность микрофона на время записи и возвращает как было. Усиление работает автоматически при каждой диктовке.</p>
       <p>Текст вставляется через буфер обмена, и прежнее содержимое возвращается на место. Музыка на время записи ставится на паузу.</p>
     </div>
     <div class="card">
@@ -507,9 +507,8 @@ footer a { text-decoration: none; } footer a:hover { color: var(--text); }
     <div class="app">
       <aside id="app-nav">
         <div class="tl"><i></i><i></i><i></i></div>
-        <button aria-selected="true" data-p="home">Главная</button><button aria-selected="false" data-p="hist">История</button><button aria-selected="false" data-p="style">Стиль</button><button aria-selected="false" data-p="dict">Словарь</button>
+        <button aria-selected="true" data-p="home">Главная</button><button aria-selected="false" data-p="hist">История</button><button aria-selected="false" data-p="files">Файлы</button><button aria-selected="false" data-p="dict">Словарь</button>
         <span class="grow"></span>
-        <button aria-selected="false" data-p="home">Шёпот</button>
       </aside>
       <main>
         <div class="pane on" data-pane="home">
@@ -530,13 +529,12 @@ footer a { text-decoration: none; } footer a:hover { color: var(--text); }
             <div class="row"><time>11:58</time><p>записаться к стоматологу на следующей неделе</p><span>Телеграм</span></div>
           </div>
         </div>
-        <div class="pane" data-pane="style">
-          <h3>Стиль</h3><p class="hint">Для каждого приложения — свой.</p>
-          <div class="list styles-list">
-            <div class="row"><p>Телеграм</p><span class="tagp">Переписка</span></div>
-            <div class="row"><p>Почта</p><span class="tagp">Письмо</span></div>
-            <div class="row"><p>Xcode</p><span class="tagp">Код</span></div>
-            <div class="row"><p>Заметки</p><span class="tagp">Обычный</span></div>
+        <div class="pane" data-pane="files">
+          <h3>Файлы</h3><p class="hint">Перетащите аудио или видео для расшифровки.</p>
+          <div class="list">
+            <div class="row"><p>Встреча</p><span class="tagp">macOS 15+</span></div>
+            <div class="row"><p>Лекция.m4a</p><span>12:40</span></div>
+            <div class="row"><p>Интервью.mov</p><span>08:15</span></div>
           </div>
         </div>
         <div class="pane" data-pane="dict">
@@ -613,7 +611,6 @@ footer a { text-decoration: none; } footer a:hover { color: var(--text); }
       <div class="key"><span>Держать и говорить</span><span><kbd>⌃</kbd><kbd>⇧</kbd><kbd>Space</kbd></span></div>
       <div class="key"><span>Начать / закончить</span><span><kbd>⌥</kbd><kbd>Space</kbd></span></div>
       <div class="key"><span>Отменить запись</span><span><kbd>Esc</kbd></span></div>
-      <div class="key"><span>Режим шёпота</span><span><kbd>⌥</kbd><kbd>⌘</kbd><kbd>W</kbd></span></div>
       <div class="key"><span>Поиск по истории</span><span><kbd>⌘</kbd><kbd>F</kbd></span></div>
       <div class="key"><span>Настройки</span><span><kbd>⌘</kbd><kbd>,</kbd></span></div>
     </div>

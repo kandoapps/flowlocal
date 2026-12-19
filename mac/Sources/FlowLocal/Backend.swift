@@ -14,7 +14,7 @@ final class Backend {
         case exited(Int32)
         case partial(id: Int, text: String, interim: String, words: Int)   // разобрано на ходу + черновик хвоста
         // Расшифровка файла (Transcriptions).
-        case fileSegment(id: Int, start: Double, end: Double, text: String)
+        case fileSegment(id: Int, start: Double, end: Double, text: String, speaker: Int?)
         case fileProgress(id: Int, done: Double, total: Double)
         case fileDone(id: Int, text: String?, lang: String?, sec: Double, error: String?)
     }
@@ -92,8 +92,10 @@ final class Backend {
     }
 
     /// Расшифровать файл wav 16 кГц: бэкенд читает его сам и отвечает событиями.
-    func file(_ id: Int, path: String, lang: String) {
-        send(Self.header(["cmd": "file", "id": id, "path": path, "lang": lang]))
+    func file(_ id: Int, path: String, lang: String, speakers: Int? = nil) {
+        var request: [String: Any] = ["cmd": "file", "id": id, "path": path, "lang": lang]
+        request["speakers"] = speakers
+        send(Self.header(request))
     }
 
     func cancelFile(_ id: Int) {
@@ -261,7 +263,7 @@ final class Backend {
                 case "error": emit(.failed(obj["message"] as? String ?? "Ошибка распознавания"))
                 case "file_segment":
                     emit(.fileSegment(id: obj["id"] as? Int ?? -1, start: Self.num(obj["start"]),
-                                      end: Self.num(obj["end"]), text: obj["text"] as? String ?? ""))
+                                      end: Self.num(obj["end"]), text: obj["text"] as? String ?? "", speaker: obj["speaker"] as? Int))
                 case "file_progress":
                     emit(.fileProgress(id: obj["id"] as? Int ?? -1, done: Self.num(obj["done"]), total: Self.num(obj["total"])))
                 case "file_done":

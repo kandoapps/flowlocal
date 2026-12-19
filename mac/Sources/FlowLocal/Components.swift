@@ -1,17 +1,13 @@
 import AppKit
 import SwiftUI
 
-// Примитивы «Шёлка» для SwiftUI: кнопки, переключатель, выпадающий
+// Примитивы Prisma для SwiftUI: кнопки, переключатель, выпадающий
 // выбор, алерт, бейдж, пустое состояние, заголовок страницы, строки
 // «ключ - значение», полоса показателей. Плюс своё для диктовки: волна,
 // сочетания клавиш, действия над диктовками.
 
 // MARK: - кнопки
 
-/// Кнопка-таблетка «Шёлка»: primary - кобальт, одна на экран; secondary -
-/// линия 1.5 цвета ink; ghost - второстепенное и иконки; danger -
-/// разрушительное. Наведение поднимает на 1pt, нажатие - scale 0.98; цвет
-/// не меняется.
 struct NLButtonStyle: ButtonStyle {
     enum Kind { case primary, secondary, ghost, danger }
     enum Scale { case sm, md }
@@ -32,13 +28,14 @@ private struct NLButtonBody: View {
     let iconOnly: Bool
     @Environment(\.isEnabled) private var enabled
     @State private var hover = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let height = scale == .sm ? Size.controlSm : Size.controlMd
         let shape = Capsule(style: .continuous)
         configuration.label
             .labelStyle(NLButtonLabelStyle(iconOnly: iconOnly))
-            .nlType(scale == .sm ? .labelSm : .label)
+            .font(NLFont.ui(scale == .sm ? 14 : 16, .medium))
             .lineLimit(1)
             .foregroundStyle(foreground)
             .padding(.horizontal, iconOnly ? 0 : (scale == .sm ? Space.s3 : Space.s4))
@@ -47,11 +44,16 @@ private struct NLButtonBody: View {
             .background(background, in: shape)
             .overlay { shape.strokeBorder(border, lineWidth: Stroke.line) }
             .contentShape(shape)
-            .scaleEffect(pressed ? 0.98 : 1)
-            .offset(y: hover && !pressed && kind != .ghost ? -1 : 0)
+            .background {
+                if kind != .ghost {
+                    shape.stroke(LinearGradient(colors: NL.spectrum, startPoint: .leading, endPoint: .trailing), lineWidth: 4)
+                        .opacity(hover && enabled ? 1 : 0)
+                }
+            }
+            .scaleEffect(pressed && !reduceMotion ? 0.96 : 1)
             .onHover { hover = $0 && enabled }
-            .animation(Motion.fast, value: hover)
-            .animation(Motion.fast, value: configuration.isPressed)
+            .motion(Motion.fast, value: hover)
+            .motion(Motion.fast, value: configuration.isPressed)
     }
 
     private var pressed: Bool { configuration.isPressed && enabled }
@@ -59,7 +61,7 @@ private struct NLButtonBody: View {
     private var background: Color {
         guard enabled else { return kind == .ghost ? .clear : NL.disabled }
         switch kind {
-        case .primary: return pressed ? NL.accentActive : NL.accent
+        case .primary: return NL.textPrimary.opacity(pressed ? 0.8 : 1)
         case .danger: return pressed ? NL.dangerActive : NL.danger
         case .secondary: return pressed ? NL.subtle : .clear
         case .ghost: return pressed ? NL.active : hover ? NL.hover : .clear
@@ -69,7 +71,8 @@ private struct NLButtonBody: View {
     private var foreground: Color {
         guard enabled else { return NL.textDisabled }
         switch kind {
-        case .primary, .danger: return NL.textOnAccent
+        case .primary: return NL.canvas
+        case .danger: return NL.textOnAccent
         case .secondary: return NL.textPrimary
         case .ghost: return iconOnly ? NL.iconSecondary : NL.textPrimary
         }
@@ -132,7 +135,7 @@ struct NLLinkButtonStyle: ButtonStyle {
 
 /// Сегменты: мягкая дорожка surface, выбранный пункт - белой плашкой с
 /// кромкой (как клавиша), она переезжает. Для 2-4 вариантов.
-struct SilkSegmented<Item: Hashable & Identifiable>: View {
+struct PrismaSegmented<Item: Hashable & Identifiable>: View {
     let items: [Item]
     @Binding var selection: Item
     let title: (Item) -> String
@@ -149,13 +152,13 @@ struct SilkSegmented<Item: Hashable & Identifiable>: View {
                         .font(NLFont.ui(12.5, .medium))
                         .foregroundStyle(selected ? NL.textPrimary : NL.textSecondary)
                         .padding(.horizontal, 14)
-                        .frame(height: 28)
+                        .frame(height: 34)
                         .background {
                             if selected {
-                                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                Capsule()
                                     .fill(NL.key)
                                     .overlay {
-                                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                        Capsule()
                                             .strokeBorder(NL.keyLine, lineWidth: Stroke.line)
                                     }
                                     .matchedGeometryEffect(id: "segment", in: thumb)
@@ -168,26 +171,26 @@ struct SilkSegmented<Item: Hashable & Identifiable>: View {
             }
         }
         .padding(3)
-        .background(NL.surface, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+        .background(NL.surface, in: Capsule())
     }
 }
 
 extension View {
-    /// Поле «Шёлка»: мягкая surface без рамки; в фокусе (или пока ждёт
-    /// ввода) - белый фон и кобальтовая линия 1.5.
-    func silkField(_ active: Bool, radius: CGFloat = Radius.md) -> some View {
+    /// Поле Prisma: мягкая surface без рамки; в фокусе (или пока ждёт
+    /// ввода) - белый фон и зелёная линия 2.
+    func prismaField(_ active: Bool, radius: CGFloat = Radius.md) -> some View {
         background(active ? NL.canvas : NL.surface,
                    in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(active ? NL.borderFocus : .clear, lineWidth: Stroke.line)
+                    .strokeBorder(active ? NL.borderFocus : NL.border, lineWidth: active ? 2 : 1)
             }
     }
 }
 
 // MARK: - текст и структура
 
-/// Шапка страницы: заголовок Unbounded, описание ink-soft, справа действия.
+/// Шапка страницы: заголовок Manrope, описание ink-soft, справа действия.
 /// Без линии под шапкой - её отделяет воздух.
 struct PageHeader<Actions: View>: View {
     let title: String
@@ -651,6 +654,10 @@ struct EntryCommands: View {
 
     var body: some View {
         let one = entries.count == 1 ? entries.first : nil
+        if let one {
+            Button(one.favorite == true ? "Убрать из избранного" : "В избранное") { state.toggleFavorite(one.id) }
+            Button("В мини-редактор") { MiniEditor.shared.show(state, text: one.text) }.disabled(one.failed)
+        }
         let playable = one.map { AudioStore.exists($0.audio) } ?? false
         let recorded = entries.filter { AudioStore.exists($0.audio) }
         Button("Вставить в активное окно") { if let one { actions.paste(one) } }

@@ -82,7 +82,7 @@ final class CorrectionWatcher {
         if !here || Date().timeIntervalSince(started) > 90 { finish() }
     }
 
-    private static func focused() -> AXUIElement? {
+    static func focused() -> AXUIElement? {
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString,
                                             &ref) == .success, let ref,
@@ -90,13 +90,13 @@ final class CorrectionWatcher {
         return (ref as! AXUIElement)
     }
 
-    private static func value(_ el: AXUIElement) -> String? {
+    static func value(_ el: AXUIElement) -> String? {
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &ref) == .success else { return nil }
         return ref as? String
     }
 
-    private static func isSecure(_ el: AXUIElement) -> Bool {
+    static func isSecure(_ el: AXUIElement) -> Bool {
         var ref: CFTypeRef?
         AXUIElementCopyAttributeValue(el, kAXSubroleAttribute as CFString, &ref)
         return (ref as? String) == (kAXSecureTextFieldSubrole as String)

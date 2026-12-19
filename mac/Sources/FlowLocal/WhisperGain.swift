@@ -22,6 +22,10 @@ struct WhisperGain {
     private var acc: Float = 0
     private var n = 0
 
+    init(amplitude: Float = 0.06) {
+        gain = min(7, max(2, 4 * sqrt(0.06 / max(amplitude, 0.01))))
+    }
+
     mutating func process(_ samples: inout [Float]) {
         for i in samples.indices {
             // Срез низа: однополюсный фильтр верхних частот.

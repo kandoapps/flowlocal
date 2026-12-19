@@ -62,6 +62,9 @@ struct EntryRow: View {
     let entry: Entry
     let actions: AppActions
     var showDay = false
+    var timeline = false
+    @State private var expanded = false
+    @State private var clipped = false
     @Environment(\.undoManager) private var undo
     @State private var hover = false
     @State private var copied = false
@@ -69,27 +72,51 @@ struct EntryRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: Space.s4) {
-            Text(HistoryFormat.time.string(from: entry.date))
-                .font(NLFont.ui(13))
-                .monospacedDigit()
-                .foregroundStyle(NL.textQuaternary)
-                .frame(width: 40, alignment: .leading)
-                .padding(.top, 2)
+            VStack(spacing: 8) {
+                Text(HistoryFormat.time.string(from: entry.date))
+                    .font(NLFont.ui(13, .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(timeline ? NL.textPrimary : NL.textQuaternary)
+                if timeline {
+                    if let id = entry.appID {
+                        AppIcon(bundleID: id).frame(width: 23, height: 23)
+                    } else {
+                        Image(systemName: entry.failed ? "exclamationmark.triangle" : "waveform")
+                            .foregroundStyle(entry.failed ? NL.danger : NL.accent)
+                            .font(.system(size: 15, weight: .medium))
+                    }
+                }
+            }
+            .frame(width: 42).padding(.top, 2)
             VStack(alignment: .leading, spacing: 4) {
                 Group {
                     if entry.failed {
                         Text("Речь не распознана")
                             .foregroundStyle(NL.textTertiary)
                     } else {
-                        Text(entry.text)
+                        highlightedText
                             .foregroundStyle(NL.textPrimary)
-                            .lineLimit(2)
+                            .lineLimit(expanded ? nil : timeline ? 3 : 2)
+                            .background {
+                                if timeline && !expanded {
+                                    GeometryReader { visible in
+                                        Text(entry.text)
+                                            .lineLimit(4)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .hidden()
+                                            .onGeometryChange(for: Bool.self) { proxy in
+                                                proxy.size.height > visible.size.height + 1
+                                            } action: { clipped = $0 }
+                                    }
+                                }
+                            }
                     }
                 }
-                .font(NLFont.ui(14.5))
+                .font(NLFont.ui(timeline ? 16 : 14.5))
                 .lineSpacing(4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 6) {
+                    if entry.favorite == true { Image(systemName: "star.fill").foregroundStyle(NL.textAccent) }
                     Text(meta)
                         .font(NLFont.ui(12))
                         .monospacedDigit()
@@ -103,8 +130,18 @@ struct EntryRow: View {
                     }
                 }
             }
-            trailing
-                .frame(width: 150, alignment: .trailing)
+            if timeline {
+                VStack(alignment: .trailing, spacing: 6) {
+                    trailing
+                    if !entry.failed && (expanded || clipped) {
+                        Button(expanded ? "Свернуть" : "Развернуть") {
+                            withMotion { expanded.toggle() }
+                        }.buttonStyle(.plain).font(NLFont.ui(12, .medium)).foregroundStyle(NL.textInfo)
+                    }
+                }
+            } else {
+                trailing.frame(width: 150, alignment: .trailing)
+            }
         }
         .padding(.vertical, 14)
         .padding(.leading, 18)
@@ -113,13 +150,37 @@ struct EntryRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: primary)
         .onHover { hover = $0 }
-        .animation(Motion.fast, value: hover)
+        .motion(Motion.fast, value: hover)
         .contextMenu {
             EntryCommands(state: state, entries: [entry], actions: actions, undo: undo)
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(entry.failed ? "Распознать заново" : "Скопировать")
+    }
+
+    @AppStorage("flagWords") private var flagWords = true
+    private var highlightedText: Text {
+        let query = state.historyQuery.trimmingCharacters(in: .whitespaces)
+        guard timeline, !query.isEmpty || (flagWords && entry.uncertain?.isEmpty == false) else { return Text(entry.text) }
+        var result = AttributedString(entry.text)
+        if flagWords {
+            let marked = Set((entry.uncertain ?? []).map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) })
+            for word in entry.text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }) where marked.contains(word.lowercased()) {
+                if let a = AttributedString.Index(word.startIndex, within: result),
+                   let b = AttributedString.Index(word.endIndex, within: result) {
+                    result[a..<b].underlineStyle = Text.LineStyle(pattern: .dot, color: .orange)
+                }
+            }
+        }
+        guard !query.isEmpty else { return Text(result) }
+        var rest = result.startIndex..<result.endIndex
+        while let match = result[rest].range(of: query, options: .caseInsensitive), !match.isEmpty {
+            result[match].backgroundColor = NL.accent.opacity(0.22)
+            result[match].foregroundColor = NL.textAccent
+            rest = match.upperBound..<result.endIndex
+        }
+        return Text(result)
     }
 
     private var selected: Bool { state.historySelection == [entry.id] }
@@ -172,12 +233,17 @@ struct EntryRow: View {
                             .transition(.opacity)
                     }
                 } else {
-                    Text("Скопировать")
-                        .font(NLFont.ui(12, .medium))
-                        .foregroundStyle(NL.textTertiary)
-                        .opacity(hover ? 1 : 0)
-                        .offset(x: hover ? 0 : 4)
-                        .transition(.opacity)
+                    if timeline {
+                        Image(systemName: "doc.on.doc").foregroundStyle(hover ? NL.accent : NL.iconTertiary)
+                            .frame(width: 24, height: 24).help("Скопировать")
+                    } else {
+                        Text("Скопировать")
+                            .font(NLFont.ui(12, .medium))
+                            .foregroundStyle(NL.textTertiary)
+                            .opacity(hover ? 1 : 0)
+                            .offset(x: hover ? 0 : 4)
+                            .transition(.opacity)
+                    }
                 }
             }
             .frame(height: 24)
@@ -191,12 +257,12 @@ struct EntryRow: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .frame(width: 30, height: 24)
-            .opacity(hover ? 1 : 0)
+            .opacity(timeline || hover ? 1 : 0)
             .help("Действия")
             .accessibilityLabel("Действия")
         }
-        .animation(Motion.pop, value: copied)
-        .animation(Motion.pop, value: state.rowNotes[entry.id])
+        .motion(Motion.pop, value: copied)
+        .motion(Motion.pop, value: state.rowNotes[entry.id])
     }
 
     private func primary() {
@@ -281,22 +347,22 @@ extension View {
 struct KeyCaps: View {
     let preset: HotkeyPreset
     var size: CGFloat = 12.5
-    /// На шёлке - белые линии и белый текст.
-    var onSilk = false
+    /// На обложке - белые линии и белый текст.
+    var onCover = false
 
     var body: some View {
         HStack(spacing: size > 13 ? 6 : 4) {
             ForEach(Array(preset.keys.enumerated()), id: \.offset) { _, key in
                 Text(KeyGlyph.short(key))
                     .font(NLFont.ui(size, .medium))
-                    .foregroundStyle(onSilk ? Color.white : NL.textPrimary)
+                    .foregroundStyle(onCover ? Color.white : NL.textPrimary)
                     .padding(.horizontal, size > 13 ? 10 : 7)
                     .frame(minWidth: size > 13 ? 34 : 22, minHeight: size > 13 ? 32 : 22)
-                    .background(onSilk ? Color.clear : NL.key,
+                    .background(onCover ? Color.clear : NL.key,
                                 in: RoundedRectangle(cornerRadius: size > 13 ? 8 : 6, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: size > 13 ? 8 : 6, style: .continuous)
-                            .strokeBorder(onSilk ? Color.white : NL.keyLine, lineWidth: Stroke.line)
+                            .strokeBorder(onCover ? Color.white : NL.keyLine, lineWidth: Stroke.line)
                     }
             }
         }
@@ -368,7 +434,7 @@ struct LivePanel: View {
                         .foregroundStyle(NL.textTertiary)
                         .contentTransition(.numericText())
                 }
-                .animation(Motion.base, value: Int(t))
+                .motion(Motion.base, value: Int(t))
             }
         } else {
             HStack(alignment: .firstTextBaseline, spacing: Space.s2) {

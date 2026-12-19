@@ -93,7 +93,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // любого приложения, завершает только ⌘Q.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if #available(macOS 15, *), Meeting.shared.busy || Meeting.shared.started != nil {
+            state.tab = .files
+            SceneBridge.showMain()
+            let alert = NSAlert()
+            alert.messageText = "Сначала завершите запись встречи"
+            alert.informativeText = "Дождитесь сохранения звука в разделе «Файлы»."
+            alert.runModal()
+            return .terminateCancel
+        }
+        return .terminateNow
+    }
+
+    @objc private func stopMeeting() {
+        if #available(macOS 15, *) { Meeting.shared.stop() }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        if state.isRecording { controller.cancelDictation() }
         AppState.flushHistory()
         controller.backend.stop()
     }
@@ -190,11 +208,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let status = NSMenuItem(title: state.statusText, action: nil, keyEquivalent: "")
         status.isEnabled = false
         menu.addItem(status)
+        if #available(macOS 15, *), Meeting.shared.started != nil {
+            menu.addItem(item("Остановить запись встречи", #selector(stopMeeting)))
+        }
         menu.addItem(.separator())
         let dictation = item(state.isRecording ? "Закончить диктовку" : "Начать диктовку", #selector(toggleDictation))
         dictation.isEnabled = state.isRecording || state.canDictate
         menu.addItem(dictation)
         menu.addItem(.separator())
+        menu.addItem(item("Мини-редактор", #selector(openMini)))
         menu.addItem(item("Открыть Flow Local", #selector(openMain)))
         menu.addItem(item("Настройки…", #selector(openSettings), key: ","))
         menu.addItem(item("Обучение…", #selector(openTutorial)))
@@ -211,6 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggleDictation() { controller.toggleDictation() }
+    @objc private func openMini() { MiniEditor.shared.show(state) }
     @objc private func openMain() { SceneBridge.showMain() }
     @objc private func openSettings() {
         state.tab = .settings

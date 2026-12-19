@@ -7,19 +7,27 @@ import UniformTypeIdentifiers
 // уступает ей: можно диктовать, пока файл расшифровывается.
 struct FilesView: View {
     @ObservedObject private var model = Transcriptions.shared
+    @AppStorage("splitSpeakers") private var splitSpeakers = false
     @State private var targeted = false
     @State private var open: UUID?
 
     var body: some View {
         PageScroll {
-            VStack(alignment: .leading, spacing: Space.s2) {
-                PageTitle("Файлы")
-                Text("Расшифровка записей — созвоны, лекции, голосовые. Аудио и видео любого формата, текст с отметками времени. Всё на этом Маке, как и диктовка.")
-                    .font(NLFont.ui(14.5))
-                    .lineSpacing(3)
-                    .foregroundStyle(NL.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            PrismaHeading(title: "Файлы", detail: "Аудио и видео превращаются в текст с отметками времени. Обработка идёт на этом Маке.")
+            if #available(macOS 15, *) { MeetingControls() }
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Подписывать реплики").font(NLFont.ui(15, .semibold)).foregroundStyle(NL.textPrimary)
+                    Text(splitSpeakers ? "В новых файлах подпишем реплики «Собеседник 1», «Собеседник 2»." : "Включите, чтобы подписывать реплики в новых файлах — «Собеседник 1», «Собеседник 2».")
+                        .font(NLFont.ui(13)).foregroundStyle(NL.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Text(splitSpeakers ? "Вкл." : "Выкл.").font(NLFont.ui(13, .medium))
+                    .foregroundStyle(splitSpeakers ? NL.success : NL.textSecondary)
+                Toggle("Подписывать реплики собеседников", isOn: $splitSpeakers)
+                    .labelsHidden().toggleStyle(.switch).tint(NL.accent)
+            }.nlCard(padding: 16)
             dropZone
             if !model.items.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
@@ -44,28 +52,26 @@ struct FilesView: View {
 
     private var dropZone: some View {
         VStack(spacing: Space.s3) {
-            Image(systemName: "waveform.badge.plus")
-                .font(.system(size: 28, weight: .light))
-                .foregroundStyle(targeted ? NL.textAccent : NL.iconTertiary)
+            PrismSignal(live: targeted).frame(width: 300, height: 116)
                 .scaleEffect(targeted ? 1.12 : 1)
-            Text(targeted ? "Отпустите — начну расшифровку" : "Перетащите сюда аудио или видео")
-                .font(NLFont.ui(15, .medium))
-                .foregroundStyle(NL.textPrimary)
+            Text(targeted ? "Отпустите для расшифровки" : "Перетащите сюда аудио или видео")
+                .nlDisplay(21).foregroundStyle(.white)
             Button("Выбрать файл…", action: choose)
-                .nlButton(.secondary, .sm)
+                .nlButton(.primary)
         }
+        .environment(\.colorScheme, .dark)
         .frame(maxWidth: .infinity)
         .padding(.vertical, Space.s8)
         .background(
             RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
-                .fill(targeted ? NL.subtle : NL.surface)
+                .fill(Color(red: 0.06, green: 0.06, blue: 0.07))
         )
         .overlay(
             RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
-                .strokeBorder(targeted ? NL.borderFocus : NL.borderStrong,
+                .strokeBorder(targeted ? NL.spectrum[1] : Color.white.opacity(0.35),
                               style: StrokeStyle(lineWidth: Stroke.line, dash: targeted ? [] : [6, 5]))
         )
-        .animation(Motion.fast, value: targeted)
+        .motion(Motion.fast, value: targeted)
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
             load(providers)
             return true
@@ -97,6 +103,7 @@ private struct TranscriptRow: View {
     let expanded: Bool
     let toggle: () -> Void
     @State private var hover = false
+    @ObservedObject private var summaries = Transcriptions.shared
     @State private var copied = false
 
     var body: some View {
@@ -107,6 +114,27 @@ private struct TranscriptRow: View {
                     .padding(.horizontal, 18)
                     .padding(.bottom, 14)
             }
+            if expanded && item.status == .done && !item.text.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        if summaries.summarizing.contains(item.id) {
+                            ProgressView().controlSize(.small)
+                            Text("Готовим итоги…")
+                        } else {
+                            Button(item.notes == nil ? "Итоги и задачи" : "Обновить итоги") { summaries.summarize(item) }
+                                .nlButton(.secondary, .sm)
+                        }
+                        if let notes = item.notes {
+                            Button("Копировать итоги") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(notes, forType: .string)
+                            }.nlButton(.ghost, .sm)
+                        }
+                    }
+                    if let error = summaries.noteErrors[item.id] { Text(error).foregroundStyle(NL.textDanger) }
+                    if let notes = item.notes { Text(notes).textSelection(.enabled).lineSpacing(4) }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
+            }
             if expanded && !item.segments.isEmpty {
                 segments
                     .transition(.opacity)
@@ -114,7 +142,7 @@ private struct TranscriptRow: View {
         }
         .background(hover && !expanded ? NL.rowHover : .clear)
         .onHover { hover = $0 }
-        .animation(Motion.fast, value: hover)
+        .motion(Motion.fast, value: hover)
     }
 
     private var header: some View {
@@ -200,7 +228,7 @@ private struct TranscriptRow: View {
                         .monospacedDigit()
                         .foregroundStyle(NL.textAccent)
                         .frame(width: 52, alignment: .leading)
-                    Text(s.text)
+                    Text(s.display)
                         .font(NLFont.ui(14))
                         .lineSpacing(2)
                         .foregroundStyle(NL.textSecondary)
@@ -269,7 +297,7 @@ private struct ProgressBar: View {
                     Capsule()
                         .fill(NL.accent)
                         .frame(width: max(4, geo.size.width * value))
-                        .animation(Motion.base, value: value)
+                        .motion(Motion.base, value: value)
                 }
             }
             .clipShape(Capsule())

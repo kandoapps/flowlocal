@@ -14,6 +14,8 @@ struct Transcript: Codable, Identifiable, Equatable {
         var start: Double
         var end: Double
         var text: String
+        var speaker: Int?
+        var display: String { speaker.map { "Собеседник \($0) · \(text)" } ?? text }
     }
 
     enum Status: Codable, Equatable {
@@ -35,6 +37,8 @@ struct Transcript: Codable, Identifiable, Equatable {
     var status: Status = .converting
     /// Секунды работы - для подписи «за 1 мин 12 с».
     var spent: Double = 0
+    var notes: String?
+    var meeting: Bool?
 
     var progress: Double { duration > 0 ? min(1, done / duration) : 0 }
     var isActive: Bool {
@@ -74,6 +78,34 @@ final class Transcriptions: ObservableObject {
 
     // MARK: - добавить
 
+    @Published var summarizing = Set<UUID>()
+    @Published var noteErrors = [UUID: String]()
+
+    func summarize(_ t: Transcript) {
+        guard !t.text.isEmpty, summarizing.insert(t.id).inserted else { return }
+        noteErrors[t.id] = nil
+        LocalWriting.run(.notes, t.text) { [weak self] result in
+            guard let self else { return }
+            self.summarizing.remove(t.id)
+            guard self.items.contains(where: { $0.id == t.id }) else { return }
+            switch result {
+            case .success(let notes):
+                self.update(t.id) { $0.notes = notes }
+                self.save()
+            case .failure(let error): self.noteErrors[t.id] = error.localizedDescription
+            }
+        }
+    }
+
+    func addMeeting(_ url: URL, duration: Double) {
+        var t = Transcript(name: url.lastPathComponent)
+        t.meeting = true
+        t.status = .queued
+        t.duration = duration
+        items.insert(t, at: 0)
+        start(t.id, path: url, speakers: 0)
+    }
+
     func add(_ urls: [URL]) {
         for url in urls { add(url) }
     }
@@ -81,6 +113,7 @@ final class Transcriptions: ObservableObject {
     private func add(_ url: URL) {
         var t = Transcript(name: url.lastPathComponent)
         let id = t.id
+        let speakers: Int? = UserDefaults.standard.bool(forKey: "splitSpeakers") ? 0 : nil
         t.status = .converting
         items.insert(t, at: 0)
         let out = FileManager.default.temporaryDirectory
@@ -91,11 +124,11 @@ final class Transcriptions: ObservableObject {
             let result = Result { try Self.convert(url, to: out) }
             if access { url.stopAccessingSecurityScopedResource() }
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.temp[id] != nil else { try? FileManager.default.removeItem(at: out); return }
                 switch result {
                 case let .success(seconds):
                     self.update(id) { $0.duration = seconds; $0.status = .queued }
-                    self.start(id, path: out)
+                    self.start(id, path: out, speakers: speakers)
                 case let .failure(error):
                     Log.write("расшифровка: \(url.lastPathComponent) не открылся: \(error.localizedDescription)")
                     self.update(id) { $0.status = .failed("Не открылся: \(error.localizedDescription)") }
@@ -105,24 +138,24 @@ final class Transcriptions: ObservableObject {
         }
     }
 
-    private func start(_ id: UUID, path: URL) {
+    private func start(_ id: UUID, path: URL, speakers: Int?) {
         guard let backend else {
             update(id) { $0.status = .failed("Распознавание не запущено") }
             return
         }
         let job = backend.newID()
         running[job] = id
-        backend.file(job, path: path.path, lang: "auto")
+        backend.file(job, path: path.path, lang: "auto", speakers: speakers)
         Log.write("расшифровка: начата, \(Int(items.first { $0.id == id }?.duration ?? 0)) с звука")
     }
 
     // MARK: - события бэкенда
 
-    func segment(job: Int, start: Double, end: Double, text: String) {
+    func segment(job: Int, start: Double, end: Double, text: String, speaker: Int? = nil) {
         guard let id = running[job] else { return }
         update(id) {
             $0.status = .running
-            $0.segments.append(.init(start: start, end: end, text: text))
+            $0.segments.append(.init(start: start, end: end, text: text, speaker: speaker))
         }
     }
 
@@ -151,6 +184,7 @@ final class Transcriptions: ObservableObject {
         if let error { Log.write("расшифровка: ошибка \(error)") } else { Log.write(String(format: "расшифровка: готово за %.1f с", spent)) }
         cleanup(id)
         save()
+        if error == nil, let t = items.first(where: { $0.id == id }), t.meeting == true { summarize(t) }
     }
 
     /// Процесс распознавания перезапустился - начатые задания потеряны.
@@ -203,13 +237,13 @@ final class Transcriptions: ObservableObject {
 
     /// Текст с отметками времени: «[01:12] …» по куску на абзац.
     static func timestamped(_ t: Transcript) -> String {
-        t.segments.map { "[\(clock($0.start))] \($0.text)" }.joined(separator: "\n\n")
+        t.segments.map { "[\(clock($0.start))] \($0.display)" }.joined(separator: "\n\n")
     }
 
     /// Субтитры SRT.
     static func srt(_ t: Transcript) -> String {
         t.segments.enumerated().map { i, s in
-            "\(i + 1)\n\(srtTime(s.start)) --> \(srtTime(s.end))\n\(s.text)\n"
+            "\(i + 1)\n\(srtTime(s.start)) --> \(srtTime(s.end))\n\(s.display)\n"
         }.joined(separator: "\n")
     }
 
@@ -295,13 +329,13 @@ final class Transcriptions: ObservableObject {
         return Double(bytes) / 2 / 16000
     }
 
-    private static func wavHeader(bytes: Int) -> Data {
+    static func wavHeader(bytes: Int, channels: Int = 1) -> Data {
         var d = Data()
         func u32(_ v: Int) { var x = UInt32(v).littleEndian; d.append(Data(bytes: &x, count: 4)) }
         func u16(_ v: Int) { var x = UInt16(v).littleEndian; d.append(Data(bytes: &x, count: 2)) }
         d.append(contentsOf: Array("RIFF".utf8)); u32(36 + bytes)
         d.append(contentsOf: Array("WAVE".utf8))
-        d.append(contentsOf: Array("fmt ".utf8)); u32(16); u16(1); u16(1); u32(16000); u32(32000); u16(2); u16(16)
+        d.append(contentsOf: Array("fmt ".utf8)); u32(16); u16(1); u16(channels); u32(16000); u32(32000 * channels); u16(2 * channels); u16(16)
         d.append(contentsOf: Array("data".utf8)); u32(bytes)
         return d
     }

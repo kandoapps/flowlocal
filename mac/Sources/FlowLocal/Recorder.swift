@@ -35,10 +35,14 @@ final class Recorder {
     private(set) var running = false
     /// UID выбранного микрофона. nil или пропал - системный по умолчанию.
     var deviceUID: String?
-    /// Режим шёпота: тихая речь поднимается до обычной (WhisperGain).
-    /// Задаётся до start(); под lock - его читает аудиопоток.
-    var whisper = false
+    /// Тихую речь усиливаем при каждой диктовке.
     private var gainer = WhisperGain()
+    private var paused = false
+    func setPaused(_ flag: Bool) {
+        lock.lock()
+        paused = flag
+        lock.unlock()
+    }
     /// Чувствительность микрофона до шёпота - вернуть после записи.
     private var savedVolume: (device: AudioDeviceID, values: [(element: UInt32, value: Float32)])?
 
@@ -63,11 +67,13 @@ final class Recorder {
         samples.removeAll(keepingCapacity: true)
         sent = 0
         lastBuffer = Date()
-        gainer = WhisperGain()
+        paused = false
+        let prefs = UserDefaults.standard
+        let adapted = (prefs.object(forKey: "adaptVoice") as? Bool) ?? true
+        gainer = WhisperGain(amplitude: adapted ? (prefs.object(forKey: "voiceAmplitude") as? NSNumber)?.floatValue ?? 0.06 : 0.06)
         lock.unlock()
         restarts = 0
         try startEngine()
-        if whisper { boostInput() }
         // Отсчёт сторожа - от поднятого движка: на Bluetooth открытие идёт
         // до нескольких секунд, и это не тишина.
         lock.lock()
@@ -80,6 +86,11 @@ final class Recorder {
     // прежнего устройства: подключили AirPods между диктовками - и installTap
     // с устаревшим форматом бросает исключение Objective-C, то есть падение.
     private func startEngine() throws {
+        try openInput()
+        boostInput()
+    }
+
+    private func openInput() throws {
         if let uid = deviceUID {
             let system = AudioDevices.defaultInput()?.id
             if let device = AudioDevices.device(uid: uid), device.id != system, !Recorder.isBad(uid) {
@@ -166,6 +177,7 @@ final class Recorder {
     }
 
     private func teardown() {
+        restoreInput()
         if let capture {
             capture.stopRunning()
             for output in capture.outputs { (output as? AVCaptureAudioDataOutput)?.setSampleBufferDelegate(nil, queue: nil) }
@@ -229,6 +241,7 @@ final class Recorder {
     // teardown(), - иначе остановка посреди куска читала бы освобождённый объект.
     private func consume(_ buf: AVAudioPCMBuffer) {
         lock.lock()
+        guard !paused else { lastBuffer = Date(); lock.unlock(); return }
         guard var converter else {
             lock.unlock()
             return
@@ -266,7 +279,7 @@ final class Recorder {
             return
         }
         var chunk = Array(UnsafeBufferPointer(start: ch, count: Int(out.frameLength)))
-        if whisper { gainer.process(&chunk) }
+        gainer.process(&chunk)
         samples.append(contentsOf: chunk)
         lastBuffer = Date()
         var sum: Float = 0
@@ -289,7 +302,7 @@ final class Recorder {
         guard restarts < 3 else {
             Log.write("микрофон молчит и не поднимается - останавливаю запись")
             running = false
-            restoreInput()
+            teardown()
             onFailure?(Recorder.error("Микрофон не отдаёт звук"))
             return
         }
@@ -347,7 +360,6 @@ final class Recorder {
     /// Остановить: вся запись и то, что ещё не отдали через drain().
     func stop() -> (all: [Float], rest: [Float]) {
         guard running else { return ([], []) }
-        restoreInput()
         teardown()
         running = false
         lock.lock()

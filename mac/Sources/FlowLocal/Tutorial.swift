@@ -133,10 +133,10 @@ struct TutorialView: View {
 
     private var rail: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("ОБУЧЕНИЕ")
-                .font(NLFont.ui(11, .semibold))
-                .tracking(0.9)
-                .foregroundStyle(NL.textTertiary)
+            HStack(spacing: 10) {
+                Channels()
+                Text("Обучение").nlDisplay(20).foregroundStyle(NL.textPrimary)
+            }
                 .padding(.horizontal, 10)
                 .padding(.top, 44)
                 .padding(.bottom, 10)
@@ -165,8 +165,8 @@ struct TutorialView: View {
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .background(s == step ? NL.accentSubtle : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .frame(height: 38)
+                    .background(s == step ? NL.accentSubtle : .clear, in: Capsule())
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -324,22 +324,11 @@ private struct ProgressBar: View {
             }
         }
         .frame(height: 4)
-        .animation(Motion.moderate, value: value)
+        .motion(Motion.moderate, value: value)
     }
 }
 
-private struct AccentButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(NLFont.ui(14, .semibold))
-            .foregroundStyle(NL.textOnAccent)
-            .padding(.horizontal, 20)
-            .frame(height: 38)
-            .background(configuration.isPressed ? NL.accentActive : NL.accent,
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-}
+private typealias AccentButtonStyle = InkButtonStyle
 
 /// Строка карточки: значок/номер слева, текст, действие справа.
 private struct CardRow<Leading: View, Trailing: View>: View {
@@ -380,7 +369,7 @@ private struct DoneMark: View {
             }
         }
         .frame(width: size, height: size)
-        .animation(Motion.base, value: done)
+        .motion(Motion.base, value: done)
     }
 }
 
@@ -416,12 +405,17 @@ private struct HelloStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            StepTitle(title: "Зажали. Сказали. Отпустили.",
-                      subtitle: "FlowLocal превращает голос в текст в любом окне — в мессенджере, почте, редакторе кода. Распознавание работает прямо на этом Маке: без интернета, аккаунта и облака.",
-                      kicker: "Добро пожаловать")
+            PrismCover {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Голос в текст").nlDisplay(34).foregroundStyle(.white)
+                    Text("Диктуйте в любом приложении. Распознавание работает на этом Маке без интернета и аккаунта.")
+                        .font(NLFont.ui(15)).foregroundStyle(.white.opacity(0.75))
+                        .frame(width: 300, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                }
+            }
             HStack(alignment: .top, spacing: 12) {
                 Tip(title: "1. Зажали клавиши", text: "В любом поле, где стоит курсор.")
-                Tip(title: "2. Сказали", text: "Внизу экрана — чёрная капсула: идёт запись, рядом время.")
+                Tip(title: "2. Сказали", text: "В капсуле видны время и громкость голоса. Зелёная точка означает запись.")
                 Tip(title: "3. Отпустили", text: "Через 0,1 с текст уже в поле — со знаками и без «ну».")
             }
             .frame(height: 104)
@@ -563,7 +557,7 @@ private struct KeysStep: View {
         }
         .padding(18)
         .nlCard(padding: 0)
-        .animation(Motion.base, value: heard)
+        .motion(Motion.base, value: heard)
     }
 
     private func chip<L: View>(selected: Bool, dashed: Bool = false, @ViewBuilder label: () -> L,
@@ -792,7 +786,7 @@ private struct PracticeBox: View {
                 .transition(.opacity)
             }
         }
-        .animation(Motion.moderate, value: attempt?.id)
+        .motion(Motion.moderate, value: attempt?.id)
         .onAppear { since = Date() }
     }
 
@@ -818,7 +812,7 @@ private struct PracticeBox: View {
         .frame(maxWidth: .infinity, minHeight: mono ? 84 : 120, alignment: .topLeading)
         .background(NL.surface, in: shape)
         .overlay { shape.strokeBorder(state.isBusy ? NL.accent : NL.border, lineWidth: state.isBusy ? 2 : 1) }
-        .animation(Motion.fast, value: state.isBusy)
+        .motion(Motion.fast, value: state.isBusy)
     }
 
     private func resultLine(_ e: Entry) -> String {
@@ -1059,7 +1053,7 @@ private struct TipsStep: View {
         VStack(alignment: .leading, spacing: 14) {
             StepTitle(title: "Ещё пара вещей, которые стоит знать")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                Tip(title: "Шёпотом", text: "В опенспейсе или ночью: микрофон становится чувствительнее на время записи. Переключатель — внизу слева в окне.", key: "⌥⌘W")
+                Tip(title: "Шёпотом", text: "Говорите тихо или обычным голосом. Во время диктовки тихая речь усиливается автоматически.")
                 Tip(title: "История и календарь", text: "Все диктовки хранятся: найти, прослушать, распознать заново, вставить снова. Календарь показывает каждый день.", key: "⌘F")
                 Tip(title: "Буфер обмена — на месте", text: "Текст вставляется через буфер, а то, что там было, возвращается. Музыка на время записи — на паузе.")
                 Tip(title: "Значок в строке меню", text: "Окно можно закрыть — FlowLocal работает из строки меню. Оттуда же: окно, настройки и это обучение.")

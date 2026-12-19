@@ -9,7 +9,7 @@ final class LevelStore: ObservableObject {
     static let count = 64       // волна на «Главной» - 64 столбика
 
     @Published private(set) var levels: [Float] = Array(repeating: 0, count: LevelStore.count)
-    private var pending: [Float] = []
+    private var pendingPeak: Float = 0
     private var lastPublish = Date.distantPast
 
     /// RMS -> 0...1. Диапазон уже прежнего (-50...-12 дБ) и с подъёмом тихих:
@@ -17,17 +17,19 @@ final class LevelStore: ObservableObject {
     func push(rms: Float) {
         let db = 20 * log10(max(rms, 1e-6))
         let v = min(1, max(0, (db + 50) / 38))
-        pending.append(pow(v, 0.8))
+        pendingPeak = max(pendingPeak, pow(v, 0.8))
         let now = Date()
         guard now.timeIntervalSince(lastPublish) >= 0.05 else { return }
         lastPublish = now
-        SuiteBroadcast.level(pending.max() ?? 0)
-        levels = Array((levels + pending).suffix(Self.count))
-        pending.removeAll(keepingCapacity: true)
+        // Не теряем тихий короткий слог, если последний буфер уже пуст.
+        SuiteBroadcast.level(pendingPeak)
+        levels = Array((levels + [pendingPeak]).suffix(Self.count))
+        pendingPeak = 0
     }
 
     func reset() {
-        pending.removeAll()
+        pendingPeak = 0
+        lastPublish = .distantPast
         levels = Array(repeating: 0, count: Self.count)
     }
 

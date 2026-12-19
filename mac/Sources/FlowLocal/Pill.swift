@@ -7,8 +7,12 @@ import SwiftUI
 // не меняет размер: капсула сама по ширине содержимого и всегда по центру
 // панели, а панель - по центру экрана.
 final class PillPanel: NSPanel {
-    static let width: CGFloat = 820
-    static let height: CGFloat = 96
+    var onPause: () -> Void = {}
+    var onCancel: () -> Void = {}
+    var onFinish: () -> Void = {}
+    private var hoverTimer: Timer?
+    static let width: CGFloat = 480
+    static let height: CGFloat = 116
 
     /// Каждое present/dismiss - новое поколение: гашение, начатое раньше,
     /// не уберёт индикатор, который успели показать снова.
@@ -33,7 +37,9 @@ final class PillPanel: NSPanel {
         ignoresMouseEvents = true
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: PillView().environmentObject(state))
+        let host = NSHostingView(rootView: PillView(pause: { [weak self] in self?.onPause() },
+                                                  finish: { [weak self] in self?.onFinish() },
+                                                  cancel: { [weak self] in self?.onCancel() }).environmentObject(state))
         // Иначе NSHostingView подгоняет окно под ширину капсулы, окно растёт
         // от левого края - и капсула уезжает вбок.
         host.sizingOptions = []
@@ -54,6 +60,18 @@ final class PillPanel: NSPanel {
         // (PillView). Раньше окно гасло быстрее капсулы и обрезало её уход.
         alphaValue = 1
         if !isVisible { orderFrontRegardless() }
+        if hoverTimer == nil {
+            // Only the capsule itself intercepts clicks. Leave the rest of the transparent panel pass-through.
+            let timer = Timer(timeInterval: 0.055, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                let mouse = self.mouseLocationOutsideOfEventStream
+                let center = self.state.pillPosition == .top ? self.frame.height - 38 : 38
+                let inside = abs(mouse.y - center) < 24 && abs(mouse.x - self.frame.width / 2) < 106
+                self.ignoresMouseEvents = !inside || !self.state.isBusy
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            hoverTimer = timer
+        }
     }
 
     /// Экран, где человек печатает: окно активного приложения, а не курсор.
@@ -83,38 +101,72 @@ final class PillPanel: NSPanel {
         // Убрать окно, когда капсула уже сжалась в точку и погасла.
         DispatchQueue.main.asyncAfter(deadline: .now() + PillMotion.closeTotal + 0.05) { [weak self] in
             guard let self, self.generation == current else { return }
+            self.hoverTimer?.invalidate()
+            self.hoverTimer = nil
+            self.ignoresMouseEvents = true
             self.orderOut(nil)
         }
     }
 }
 
-// Капсула - живой шёлк («Мрамор»), время записи слева и белые полоски; ни точки,
-// ни слов, ни надписей. Не настраивается. Полоски - прежняя бегущая
-// волна (LiveWaveform): свежий звук справа, уходит влево; после записи
-// капсула гаснет. Появляется точкой, раскрывается вширь, содержимое
-// проступает следом; уходит в обратном порядке (PillMotion).
+// Стеклянная капсула с таймером и уровнем записи.
 struct PillView: View {
+    let pause: () -> Void
+    let finish: () -> Void
+    let cancel: () -> Void
+    @State private var hovered = false
+    @State private var pauseTime: Date?
+    @AppStorage("liveCaptions") private var captions = false
     @EnvironmentObject var state: AppState
 
     var body: some View {
         // Та же бегущая полоса, что и раньше: свежий звук справа, уходит
         // влево, тот же шаг и плавность - только белая на чёрном.
+        let top = state.pillPosition == .top
         PillPresence(visible: visible) {
-            HStack(spacing: 10) {
-                // Сколько уже диктуется - слева от полосок. Пока идёт
-                // распознавание - застывает на последнем значении.
+            ZStack {
+            PillReadout(processing: state.phase == .processing) {
                 if let since = recordingSince ?? lastSince {
                     TimelineView(.periodic(from: since, by: 1)) { context in
-                        Text(Self.clock(recordingSince == nil ? frozen : context.date.timeIntervalSince(since)))
-                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(Pill.text)
+                        Text(Self.clock(recordingSince == nil ? frozen : (pauseTime ?? context.date).timeIntervalSince(since)))
                     }
+                } else {
+                    Text("0:00")
                 }
-                LiveWaveform(color: Pill.text, count: 14, barWidth: 2.5,
-                             spacing: 2.5, height: 18, floor: 0.12)
+            } bars: {
+                LiveWaveform(color: Pill.text, count: 11, barWidth: 2.5,
+                             spacing: 2.5, height: 21, floor: 0.12)
             }
+            .opacity(hovered || state.paused ? 0 : 1)
+            if hovered || state.paused {
+                HStack(spacing: 16) {
+                    if state.isRecording {
+                        Button(action: pause) { Image(systemName: state.paused ? "play.fill" : "pause.fill") }
+                            .help(state.paused ? "Продолжить" : "Пауза")
+                        Button(action: finish) { Image(systemName: "checkmark.circle.fill").foregroundStyle(NL.spectrum[1]) }
+                            .help("Завершить диктовку")
+                    }
+                    Button(action: cancel) { Image(systemName: "xmark.circle") }.help("Отменить")
+                }
+                .font(.system(size: 19)).foregroundStyle(.white).buttonStyle(.plain)
+            }
+            }
+            .contentShape(Capsule()).onHover { hovered = $0 }
+            .motion(Motion.fast, value: hovered)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: top ? .top : .bottom) {
+            Group {
+                if captions && visible && !state.paused {
+                    CaptionStrip()
+                } else if case let .failed(message) = state.phase {
+                    Text(message).lineLimit(2).font(NLFont.ui(13)).foregroundStyle(.white)
+                        .padding(8).frame(width: 416).background(.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 12))
+                }
+            }.offset(y: top ? 53 : -53)
+        }
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: top ? .top : .bottom)
+        .onChange(of: state.paused) { _, value in pauseTime = value ? Date() : nil }
         .onChange(of: state.phase) { old, new in
             // Запомнить начало и итог записи: на распознавании время стоит.
             if case let .recording(since, _) = new { lastSince = since }
@@ -124,12 +176,13 @@ struct PillView: View {
             // Время убрать, когда капсула уже ушла: иначе она теряет его на
             // глазах и дёргается  на сжатии.
             if case .idle = new {
+                hovered = false
                 DispatchQueue.main.asyncAfter(deadline: .now() + PillMotion.closeTotal) {
                     if case .idle = state.phase { lastSince = nil }
                 }
             }
         }
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(state.phase == .processing ? "Распознавание" : "Идёт запись")
     }
 
@@ -154,8 +207,95 @@ struct PillView: View {
     }
 }
 
-/// Цвета капсулы: чёрная плашка, белые полоски. Text/secondary - для
-/// бегущей строки (LiveWordsTicker), в капсуле её больше нет.
+/// Одинаковые размеры у капсулы и предпросмотра.
+struct PillReadout<Clock: View, Bars: View>: View {
+    var processing = false
+    var preview = false
+    @ViewBuilder let clock: () -> Clock
+    @ViewBuilder let bars: () -> Bars
+
+    var body: some View {
+        let light = processing ? NL.spectrum[2] : NL.spectrum[1]
+        HStack(spacing: 0) {
+            Circle().fill(light).frame(width: 6, height: 6)
+                .shadow(color: light.opacity(0.62), radius: 4)
+                .motion(Motion.fast, value: processing)
+                .padding(.trailing, 8)
+            clock().font(NLFont.ui(14, .semibold).monospacedDigit())
+                .foregroundStyle(Pill.text)
+                .padding(.trailing, 8)
+            bars()
+            VoicePrism(processing: processing, preview: preview)
+        }
+        .padding(.leading, 16)
+        .clipShape(Capsule())
+    }
+}
+
+/// Только этот фрагмент перерисовывается при изменении громкости.
+private struct VoicePrism: View {
+    let processing: Bool
+    let preview: Bool
+    @ObservedObject private var meter = LevelStore.shared
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    var body: some View {
+        let level = reduce || preview ? 0.52 : processing ? 0 : Double(meter.levels.last ?? 0)
+        PrismFacet(energy: level)
+            .motion(.easeOut(duration: 0.14), value: level)
+            .frame(width: 73, height: 44)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct PrismFacet: View, Animatable {
+    var energy: Double
+    var animatableData: Double {
+        get { energy }
+        set { energy = newValue }
+    }
+
+    var body: some View {
+        Canvas { ctx, size in
+            let mid = size.height / 2
+            let apex = CGPoint(x: 24, y: 6)
+            let left = CGPoint(x: 6, y: 37)
+            let right = CGPoint(x: 42, y: 37)
+            let entry = CGPoint(x: 15, y: mid)
+            func facet(_ points: [CGPoint], _ opacity: [Double]) {
+                var p = Path()
+                p.addLines(points)
+                p.closeSubpath()
+                let colors = opacity.map { Color(red: 0.78, green: 0.88, blue: 1).opacity($0) }
+                ctx.fill(p, with: .linearGradient(Gradient(colors: colors), startPoint: points[0], endPoint: points[1]))
+                ctx.stroke(p, with: .color(.white.opacity(0.72)), lineWidth: 0.65)
+            }
+            facet([apex, left, right], [0.65, 0.08, 0.25, 0.04, 0.56])
+            facet([CGPoint(x: 19, y: 5), CGPoint(x: 2, y: 34), left, apex], [0.74, 0.04, 0.48])
+            facet([apex, right, CGPoint(x: 38, y: 36)], [0.2, 0.8, 0.1])
+            func beam(_ points: [CGPoint], _ color: Color, width: CGFloat) {
+                var p = Path()
+                p.addLines(points)
+                ctx.drawLayer { layer in
+                    layer.addFilter(.blur(radius: 3))
+                    layer.stroke(p, with: .color(color.opacity(0.78)), lineWidth: 5)
+                }
+                ctx.stroke(p, with: .color(color), lineWidth: width)
+            }
+            beam([CGPoint(x: 0, y: mid), entry], .white, width: 1.25)
+            for i in 0..<3 {
+                let shift = Double(i - 1)
+                beam([entry, CGPoint(x: 33, y: mid + shift * 2),
+                      CGPoint(x: size.width + 2, y: mid + shift * (10 + energy * 9))],
+                     NL.spectrum[i], width: 1.45 + energy * 0.65)
+            }
+            let shine = Path(ellipseIn: CGRect(x: 5, y: mid - 10, width: 20, height: 20))
+            ctx.fill(shine, with: .radialGradient(Gradient(colors: [.white, .white.opacity(0.3), .clear]),
+                                                  center: entry, startRadius: 0.6, endRadius: 10))
+        }
+    }
+}
+
 enum Pill {
     static let text = Color.white
     static let secondary = Color.white.opacity(0.55)
@@ -167,14 +307,11 @@ enum Pill {
 /// в обратном порядке.
 struct PillPresence<Content: View>: View {
     var visible: Bool
-    /// Живой ли шёлк: предпросмотр в настройках выключает его, когда окно
-    /// не впереди, чтобы не жечь процессор в фоне.
-    var animate: Bool = true
     @ViewBuilder var content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        PillCapsule(live: visible && animate && !reduceMotion, open: open || reduceMotion, content: content)
+        PillCapsule(open: open || reduceMotion, content: content)
             .opacity(dot ? 1 : 0)
             .scaleEffect(dot || reduceMotion ? 1 : 0.6)
             .onAppear { if visible { show() } }
@@ -191,7 +328,7 @@ struct PillPresence<Content: View>: View {
     private func show() {
         step += 1
         if reduceMotion {
-            withAnimation(.easeOut(duration: 0.15)) { dot = true; open = true }
+            dot = true; open = true
             return
         }
         withAnimation(PillMotion.dotIn) { dot = true }
@@ -206,7 +343,7 @@ struct PillPresence<Content: View>: View {
     private func hide() {
         step += 1
         if reduceMotion {
-            withAnimation(.easeOut(duration: 0.15)) { dot = false; open = false }
+            dot = false; open = false
             return
         }
         withAnimation(PillMotion.narrow) { open = false }
@@ -218,11 +355,8 @@ struct PillPresence<Content: View>: View {
     }
 }
 
-/// Сама капсула: шёлк с едва заметной кромкой и мягкой тенью. `open` -
-/// раскрыта ли вширь: закрытая - круглая точка по центру, содержимое скрыто.
+/// Стекло остаётся резким при раскрытии. Анимируем ширину, без растяжения краёв.
 struct PillCapsule<Content: View>: View {
-    /// Ткань переливается только пока капсулу видно: скрытая не тратит кадры.
-    var live = true
     var open = true
     @ViewBuilder var content: () -> Content
 
@@ -230,33 +364,55 @@ struct PillCapsule<Content: View>: View {
         content()
             .opacity(open ? 1 : 0)
             .blur(radius: open ? 0 : 3)
-            // Содержимое проступает чуть позже, чем раскрывается ткань.
+            // Содержимое проступает чуть позже, чем раскрывается капсула.
             .animation(open ? PillMotion.contentIn : PillMotion.contentOut, value: open)
-            .padding(.horizontal, 16)
-            .frame(height: 36)
+            .frame(height: 44)
             .fixedSize()
             .background {
                 GeometryReader { geo in
-                    let width = open ? geo.size.width : geo.size.height
-                    PillSilk(live: live)
-                        .clipShape(Capsule(style: .continuous))
-                        .overlay {
-                            // Кромка: светлая сверху, как блик на ткани, и не
-                            // пропадает снизу - на тёмном окне край иначе растворялся.
-                            Capsule(style: .continuous).strokeBorder(
-                                LinearGradient(colors: [Color.white.opacity(0.55), Color.white.opacity(0.18)],
-                                               startPoint: .top, endPoint: .bottom),
-                                lineWidth: 1)
-                        }
-                        .frame(width: width)
+                    PillGlass()
+                        .frame(width: open ? geo.size.width : geo.size.height, height: geo.size.height)
                         .frame(maxWidth: .infinity)
-                        .shadow(color: .black.opacity(0.25), radius: 12, y: 5)
                 }
             }
     }
 }
 
-/// Тайминги появления и ухода капсулы. Кривые «Шёлка»: мягкий старт,
+private struct PillGlass: View {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        Group {
+            if #available(macOS 26.0, *), !opaque {
+                // Блик и кромку рисует система. Второй контур дал бы двойную линию.
+                // Собственная подложка сохраняет контраст и при отключённом композитинге.
+                Capsule().fill(LinearGradient(stops: [
+                    .init(color: Color(white: 0.29).opacity(0.85), location: 0),
+                    .init(color: Color(white: 0.085).opacity(0.86), location: 0.14),
+                    .init(color: Color(white: 0.035).opacity(0.89), location: 0.82),
+                    .init(color: Color(white: 0.15).opacity(0.82), location: 1)
+                ], startPoint: .top, endPoint: .bottom))
+                .glassEffect(.clear, in: Capsule())
+            } else {
+                Capsule()
+                    .fill(.ultraThinMaterial)
+                    .overlay { Capsule().fill(Color.black.opacity(opaque ? 0.92 : 0.48)) }
+                    .overlay {
+                        Capsule().strokeBorder(
+                            LinearGradient(colors: [.white.opacity(0.58), .white.opacity(0.13), .white.opacity(0.28)],
+                                           startPoint: .top, endPoint: .bottom),
+                            lineWidth: 1 / scale)
+                    }
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .shadow(color: .black.opacity(0.22), radius: 8, y: 4)
+        .shadow(color: .black.opacity(0.14), radius: 2, y: 1)
+    }
+}
+
+/// Тайминги появления и ухода капсулы. Кривые Prisma: мягкий старт,
 /// точная остановка, без пружин и перелёта.
 enum PillMotion {
     private static func out(_ d: Double) -> Animation { .timingCurve(0.2, 0.8, 0.2, 1, duration: d) }
@@ -274,41 +430,12 @@ enum PillMotion {
     static let closeTotal = dotOutDelay + 0.18
 }
 
-/// Фон капсулы - шейдер Silk.metal (узор «Мрамор»): ткань медленно течёт,
-/// пока идёт запись. Нет Silk.metallib (собирали без Metal) - кадр Silk.jpg.
-private struct PillSilk: View {
-    var live: Bool
-    /// С этой секунды начинается узор - как в макете: красивый кадр с первого показа.
-    private static let start = Date().addingTimeInterval(-8)
-    private static let library: ShaderLibrary? = Bundle.main
-        .url(forResource: "Silk", withExtension: "metallib")
-        .map { ShaderLibrary(url: $0) }
-
-    /// Фазу считаем в Double и сворачиваем по модулю 2π: иначе через несколько
-    /// часов работы Float в шейдере перестаёт различать соседние пиксели и
-    /// шёлк распадается на полосы и квадраты.
-    private static func phase(_ value: Double) -> Float {
-        Float(value.truncatingRemainder(dividingBy: 2 * .pi))
-    }
-
+private struct CaptionStrip: View {
+    @ObservedObject var live = LiveWords.shared
     var body: some View {
-        if let library = Self.library {
-            TimelineView(.animation(paused: !live)) { context in
-                // ×2.2 - ткань заметно течёт, но не мельтешит.
-                let t = context.date.timeIntervalSince(Self.start) * 2.2
-                let phase = SIMD4<Float>(Self.phase(t * 0.20), Self.phase(t * 0.17),
-                                         Self.phase(t * 0.13), Self.phase(t * 0.11))
-                GeometryReader { geo in
-                    // Сплошная заливка: у системного цвета текста в светлой
-                    // теме прозрачность 0.85 - капсула через неё просвечивала.
-                    Rectangle().fill(Color.black)
-                        .colorEffect(library.silkMarble(.float2(geo.size),
-                                                        .float4(phase.x, phase.y, phase.z, phase.w)))
-                }
-            }
-            .accessibilityHidden(true)
-        } else {
-            SilkFill()
+        if !live.words.isEmpty {
+            LiveWordsTicker(width: 404).font(NLFont.ui(15, .medium))
+                .padding(.horizontal, 14).frame(height: 36).background(.black.opacity(0.86), in: Capsule())
         }
     }
 }
